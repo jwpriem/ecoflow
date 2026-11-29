@@ -19,6 +19,8 @@ export interface DryerState {
   /** Program key, e.g. cotton; null when unknown */
   program: string | null
   remainingMin: number | null
+  /** The selected program's full length */
+  totalMin: number | null
   doorOpen: boolean | null
   waterboxFull: boolean
   filterDirty: boolean
@@ -57,6 +59,8 @@ const int = (v: string | undefined): number | null => {
   return Number.isFinite(n) ? n : null
 }
 
+const positive = (n: number | null) => (n != null && n > 0 ? n : null)
+
 /** The dryer's status from its property list (every value a string); null when it has no machine status */
 export function parseDryer(p: Record<string, string>): DryerState | null {
   const status = STATUS[p.machine_status ?? '']
@@ -71,6 +75,7 @@ export function parseDryer(p: Record<string, string>): DryerState | null {
     phase: PHASE[p.Current_program_phase ?? ''] ?? null,
     program: DRYER_PROGRAMS[p.Selected_program_ID ?? ''] ?? null,
     remainingMin: remaining != null && remaining >= 0 ? remaining : null,
+    totalMin: positive(int(p.Selected_program_total_time_in_minutes) ?? int(p.Selected_program_total_time)),
     doorOpen: door === '1' ? true : door === '2' ? false : null,
     waterboxFull: p.Waterbox_Full === '1' || p.Waterbox_Full === '2',
     filterDirty: p.Clean_Filter === '1' || p.Clean_Filter === '2',
@@ -153,4 +158,88 @@ export function dryerStep(prev: DryerMemory | undefined, state: DryerState | nul
   if (state.waterboxFull && !memory.waterboxFull) events.push({ kind: 'waterbox' })
   memory.waterboxFull = state.waterboxFull
   return { memory, events }
+}
+
+/** The app may start, pause and stop: the dryer gave it control (some models only start with remote start on) */
+export const canControl = (s: DryerState) => s.access === 'control' || s.access === 'start'
+
+export type DryerAction = 'start' | 'pause' | 'stop'
+/** The Actions property: 1 stop, 2 start or resume, 3 pause */
+export const ACTION_VALUE: Record<DryerAction, string> = { stop: '1', start: '2', pause: '3' }
+
+/** Whether the action makes sense in this state; a dryer that rejects it reports an error anyway */
+export function actionAllowed(s: DryerState, a: DryerAction): boolean {
+  if (!canControl(s)) return false
+  if (a === 'start') return s.status === 'standby' || s.status === 'paused'
+  if (a === 'pause') return s.status === 'running'
+  return s.status === 'running' || s.status === 'paused'
+}
+
+/** Without a program length or earlier runs: a heat pump dryer takes about this long on cotton */
+export const DEFAULT_RUN_MIN = 180
+
+/**
+ * How long a run will take: the time the dryer shows for the selected program, else the median of the last
+ * completed runs, else the default. Rounded up to whole minutes.
+ */
+export function estimateMinutes(state: DryerState | null, pastMinutes: number[]): number {
+  const shown = state && state.status === 'standby' ? (state.remainingMin || state.totalMin) : null
+  if (shown && shown >= 10 && shown <= 600) return Math.ceil(shown)
+  const past = pastMinutes.filter((m) => m >= 10 && m <= 600).sort((a, b) => a - b)
+  if (past.length) return Math.ceil(past[Math.floor(past.length / 2)]!)
+  return DEFAULT_RUN_MIN
+}
+
+export interface StartPlan {
+  startAt: Date
+  endAt: Date
+  /** Average price over the run (€/kWh) */
+  avgPrice: number
+  /** The same if it started now, for comparison */
+  nowPrice: number | null
+}
+
+const SLOT = 15 * 60_000
+
+/** The average price of [start, start + minutes), weighed by the minutes in each 15-minute slot; null where a slot has no price */
+export function averagePrice(prices: Map<number, number>, start: number, minutes: number): number | null {
+  const end = start + minutes * 60_000
+  let sum = 0
+  for (let t = Math.floor(start / SLOT) * SLOT; t < end; t += SLOT) {
+    const p = prices.get(t)
+    if (p == null) return null
+    sum += p * (Math.min(end, t + SLOT) - Math.max(start, t))
+  }
+  return sum / (end - start)
+}
+
+/**
+ * The cheapest moment to start a run of `minutes` so it is done by `readyBy`: now, or the start of any later
+ * 15-minute slot. Only windows that have prices for every slot count. Null when nothing fits.
+ */
+export function cheapestStart(slots: { slotStart: Date; total: number }[], now: Date, readyBy: Date, minutes: number): StartPlan | null {
+  const prices = new Map(slots.map((s) => [s.slotStart.getTime(), s.total]))
+  const last = readyBy.getTime() - minutes * 60_000
+  const nowPrice = averagePrice(prices, now.getTime(), minutes)
+  const starts = [now.getTime()]
+  for (let t = Math.floor(now.getTime() / SLOT) * SLOT + SLOT; t <= last; t += SLOT) starts.push(t)
+  let best: { t: number; p: number } | null = null
+  for (const t of starts) {
+    if (t > last) continue
+    const p = averagePrice(prices, t, minutes)
+    // Later only when it is really cheaper: a tenth of a cent isn't worth the wait
+    if (p != null && (!best || p < best.p - 0.001)) best = { t, p }
+  }
+  if (!best) return null
+  return { startAt: new Date(best.t), endAt: new Date(best.t + minutes * 60_000), avgPrice: best.p, nowPrice: nowPrice != null && now.getTime() <= last ? nowPrice : null }
+}
+
+/** A planned start, kept in the connection's meta per dryer */
+export interface DryerPlan {
+  startAt: string
+  readyBy: string
+  minutes: number
+  avgPrice: number
+  nowPrice: number | null
+  setAt: string
 }

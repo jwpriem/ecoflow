@@ -276,6 +276,7 @@
               </template>
               <p v-if="i.provider === 'connectlife' && i.configured && i.status === 'ok'" class="small muted">
                 {{ m.settings.dryerFound(((i.meta.dryers as any[]) ?? []).map((d) => d.name)) }}
+                {{ m.settings.aircoBelow }} <NuxtLink to="/settings/appliances">{{ m.settings.sections.appliances }}</NuxtLink>.
               </p>
               <template v-if="i.provider === 'tuya' && i.configured">
                 <p v-if="i.meta.authorized && i.meta.sensor" class="small muted">{{ m.settings.tuyaSensor(String(i.meta.sensor)) }}</p>
@@ -467,6 +468,12 @@
         <p class="foot">{{ isOwner ? m.settings.aircoFirst : m.settings.ownerOnly }} <NuxtLink v-if="isOwner" to="/settings/connections">{{ m.settings.sections.connections }}</NuxtLink></p>
       </section>
       <AircoPanel v-if="midea?.configured" />
+    </template>
+    <template v-if="section === 'appliances'">
+      <section v-if="!loadError && !connectlife?.configured" class="group">
+        <p class="foot">{{ isOwner ? m.settings.appliancesFirst : m.settings.ownerOnly }} <NuxtLink v-if="isOwner" to="/settings/connections">{{ m.settings.sections.connections }}</NuxtLink></p>
+      </section>
+      <DryerPanel v-if="connectlife?.configured" />
     </template>
     <template v-if="section === 'account'">
       <HouseholdSection />
@@ -809,6 +816,7 @@ async function signInSonos() {
 type Speaker = { id: string; name: string; audioClip: boolean }
 const sonos = computed(() => integrations.value.find((i) => i.provider === 'sonos'))
 const midea = computed(() => integrations.value.find((i) => i.provider === 'midea'))
+const connectlife = computed(() => integrations.value.find((i) => i.provider === 'connectlife'))
 const sonosSpeakerList = (meta: Record<string, any>): Speaker[] => (Array.isArray(meta.speakers) ? meta.speakers : [])
 const BUILTIN_SOUNDS = ['dingdong', 'westminster', 'drie-tonen', 'ouderwets', 'vrolijk', 'halloween', 'kerst', 'chime']
 const doorbell = reactive<{ enabled: boolean; playerId: string | null; volume: number; sound: string; seasonal: boolean }>({
