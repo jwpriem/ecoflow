@@ -186,3 +186,26 @@ export function dryerWaterboxMessage(dryer: { id: string; name: string }): Local
       ? { title: `Waterbak van ${dryer.name} is vol`, body: 'Leeg de waterbak, anders stopt de droger.', url: '/', tag: `dryer-water-${dryer.id}` }
       : { title: `${dryer.name}: water container full`, body: 'Empty the water container, or the dryer stops.', url: '/', tag: `dryer-water-${dryer.id}` }
 }
+
+/** A planned start went out: when the laundry will be dry and at what price */
+export function dryerStartedMessage(dryer: { id: string; name: string }, endAt: Date, avgPrice: number, timeZone: string): LocalizedPush {
+  const until = hhmm(endAt, timeZone)
+  return (l) =>
+    l === 'nl'
+      ? { title: `${dryer.name} is gestart`, body: `Op het goedkoopste moment, gemiddeld ${eur(avgPrice)}/kWh. Klaar rond ${until}.`, url: '/settings/appliances', tag: `dryer-${dryer.id}` }
+      : { title: `${dryer.name} has started`, body: `At the cheapest moment, ${eur(avgPrice)}/kWh on average. Done around ${until}.`, url: '/settings/appliances', tag: `dryer-${dryer.id}` }
+}
+
+/** A planned start could not go out, and what to do about it */
+export function dryerStartFailedMessage(dryer: { id: string; name: string }, reason: 'offline' | 'remote' | 'off' | 'refused'): LocalizedPush {
+  const why = {
+    offline: { nl: 'De droger is offline.', en: 'The dryer is offline.' },
+    remote: { nl: 'Op afstand starten staat niet aan op de droger.', en: 'Remote start is not switched on at the dryer.' },
+    off: { nl: 'De droger staat uit.', en: 'The dryer is switched off.' },
+    refused: { nl: 'De droger weigerde het startcommando.', en: 'The dryer refused the start command.' },
+  }[reason]
+  return (l) =>
+    l === 'nl'
+      ? { title: `${dryer.name} is niet gestart`, body: `${why.nl} Start hem zelf, of plan opnieuw bij Instellingen › Huishoudelijk.`, url: '/settings/appliances', tag: `dryer-${dryer.id}` }
+      : { title: `${dryer.name} did not start`, body: `${why.en} Start it yourself, or plan again in Settings › Appliances.`, url: '/settings/appliances', tag: `dryer-${dryer.id}` }
+}

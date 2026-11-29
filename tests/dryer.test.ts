@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cycleKwh, type DryerMemory, type DryerState, dryerStep, isDrying, parseDryer } from '../server/lib/dryer'
+import { actionAllowed, averagePrice, cheapestStart, cycleKwh, DEFAULT_RUN_MIN, type DryerMemory, type DryerState, dryerStep, estimateMinutes, isDrying, parseDryer } from '../server/lib/dryer'
 import { dryerDoneMessage, dryerWaterboxMessage } from '../server/lib/notifications'
 import { connectLifeAppliances, ConnectLifeError, connectLifeLogin, parseAppliance, pyJson, signGateway, signingString } from '../server/providers/connectlife'
 import { resetProviders } from '../server/providers/http'
-import { dryerCycles } from '../server/db/schema'
+import { dryerCycles, prices } from '../server/db/schema'
 import { createAccount } from '../server/services/setup'
 import { getIntegration, saveIntegration } from '../server/services/integrations'
 import { freshDb } from './support/pglite'
 
 const notify = vi.fn(async () => ({ sent: 1, failed: 0 }))
 vi.mock('../server/services/push', () => ({ notify: (...a: unknown[]) => notify(...(a as [])) }))
-const { recordDryers, stopDryer } = await import('../server/services/dryer')
+const { cancelDryerPlan, controlDryer, planDryer, recordDryers, stopDryer } = await import('../server/services/dryer')
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -126,6 +126,7 @@ describe('dryer status', () => {
       waterboxFull: false,
       filterDirty: false,
       errorCode: 0,
+      totalMin: null,
       kwh: 0.4,
       access: 'control',
     })
@@ -228,7 +229,7 @@ describe('the dryer job', () => {
       const [, siteId, topic, msg] = notify.mock.calls[0] as unknown as [unknown, number, string, (l: 'nl') => { title: string }]
       expect([siteId, topic, msg('nl').title]).toEqual([site.id, 'appliance', 'Droger is klaar'])
       const integ = await getIntegration(db, site.id, 'connectlife', KEY)
-      expect(integ!.meta.dryers).toEqual([{ id: 'D1', name: 'Droger', type: '030', feature: '' }])
+      expect(integ!.meta.dryers).toEqual([{ id: 'D1', puid: 'P1', name: 'Droger', type: '030', feature: '' }])
       expect(integ!.row.status).toBe('ok')
     } finally {
       stopDryer(site.id)
@@ -251,6 +252,121 @@ describe('the dryer job after a refused sign-in', () => {
       expect(await recordDryers(db, site, KEY, new Date('2026-11-29T14:01:00Z'))).toEqual({ skipped: 'sign-in refused, waiting' })
       await expect(recordDryers(db, site, KEY, new Date('2026-11-29T14:16:00Z'))).rejects.toThrow()
       expect(logins).toBe(2)
+    } finally {
+      stopDryer(site.id)
+    }
+  })
+})
+
+describe('starting at the cheapest moment', () => {
+  const t0 = new Date('2026-11-29T20:07:00Z')
+  // 15-minute slots from 20:00 for 12 hours: expensive in the evening, cheapest 01:00-03:00 (UTC)
+  const slots = Array.from({ length: 48 }, (_, i) => {
+    const slotStart = new Date(Date.UTC(2026, 10, 29, 20, i * 15))
+    const h = slotStart.getUTCHours()
+    return { slotStart, total: h >= 1 && h < 3 ? 0.18 : h >= 20 ? 0.32 : 0.25 }
+  })
+
+  it('weighs the slots by the minutes in them', () => {
+    const map = new Map(slots.map((s) => [s.slotStart.getTime(), s.total]))
+    expect(averagePrice(map, Date.UTC(2026, 10, 30, 0, 30), 60)).toBeCloseTo((0.25 * 30 + 0.18 * 30) / 60)
+    expect(averagePrice(map, Date.UTC(2026, 10, 30, 7, 30), 60)).toBeNull()
+  })
+
+  it('picks the cheapest start that is done in time', () => {
+    const best = cheapestStart(slots, t0, new Date('2026-11-30T07:00:00Z'), 120)
+    expect(best).toMatchObject({ startAt: new Date('2026-11-30T01:00:00Z'), endAt: new Date('2026-11-30T03:00:00Z') })
+    expect(best!.avgPrice).toBeCloseTo(0.18)
+    expect(best!.nowPrice).toBeCloseTo(0.32)
+  })
+
+  it('starts now when nothing later is cheaper, and gives up when the run doesn’t fit', () => {
+    const flat = slots.map((s) => ({ ...s, total: 0.25 }))
+    expect(cheapestStart(flat, t0, new Date('2026-11-30T07:00:00Z'), 120)!.startAt).toEqual(t0)
+    expect(cheapestStart(slots, t0, new Date('2026-11-29T21:00:00Z'), 120)).toBeNull()
+  })
+
+  it('counts on the program length the dryer shows, else on earlier runs', () => {
+    const st = (over: Record<string, string>) => parseDryer(props(over)) as DryerState
+    expect(estimateMinutes(st({ machine_status: '1', Current_program_phase: '0', Selected_program_remaining_time_in_minutes: '154' }), [])).toBe(154)
+    expect(estimateMinutes(st({ machine_status: '1', Current_program_phase: '0', Selected_program_remaining_time_in_minutes: '0' }), [100, 140, 130])).toBe(130)
+    expect(estimateMinutes(null, [])).toBe(DEFAULT_RUN_MIN)
+  })
+
+  it('only offers what the dryer allows', () => {
+    const st = (over: Record<string, string>) => parseDryer(props(over)) as DryerState
+    expect(actionAllowed(st({ machine_status: '1' }), 'start')).toBe(true)
+    expect(actionAllowed(st({ machine_status: '1' }), 'stop')).toBe(false)
+    expect(actionAllowed(st({}), 'pause')).toBe(true)
+    expect(actionAllowed(st({ ApplicationPermissions: '1' }), 'pause')).toBe(false)
+  })
+})
+
+describe('planned start in the job', () => {
+  it('plans on the prices, starts the dryer at that time and tells', async () => {
+    const db = await freshDb()
+    const { site } = await createAccount(db, 'plan@example.com', 'a-long-password')
+    await saveIntegration(db, site.id, 'connectlife', { email: 'a@b.c', password: 'pw' }, {}, KEY)
+    const now = new Date('2026-11-29T20:00:00Z')
+    await db.insert(prices).values(
+      Array.from({ length: 44 }, (_, i) => {
+        const slotStart = new Date(now.getTime() + i * 15 * 60_000)
+        const h = slotStart.getUTCHours()
+        const total = h >= 2 && h < 5 ? 0.15 : 0.3
+        return { siteId: site.id, slotStart, energy: total, tax: 0, total, feedIn: 0, source: 'tibber' as const }
+      }),
+    )
+    let status = props({ machine_status: '1', Current_program_phase: '0', Selected_program_remaining_time_in_minutes: '150', ApplicationPermissions: '3' })
+    const sets: unknown[] = []
+    vi.stubGlobal('fetch', async (url: string, init: { body?: string }) => {
+      if (url.endsWith('accounts.login')) return Response.json({ UID: 'U1', sessionInfo: { cookieValue: 'C' } })
+      if (url.endsWith('accounts.getJWT')) return Response.json({ id_token: 'JWT' })
+      if (url.endsWith('/oauth/authorize')) return Response.json({ code: 'CODE' })
+      if (url.endsWith('/oauth/token')) return Response.json({ access_token: 'AT', refresh_token: 'RT', expires_in: 3600 })
+      if (url.includes('/property/set')) {
+        const b = JSON.parse(init.body!)
+        sets.push({ puid: b.puid, properties: b.properties })
+        status = props({ ApplicationPermissions: '3' })
+        return Response.json({ response: { resultCode: 0 } })
+      }
+      return Response.json({ response: { resultCode: 0, deviceList: [{ deviceId: 'D1', puid: 'P1', deviceNickName: 'Droger', deviceTypeCode: '030', offlineState: 1, statusList: status }] } })
+    })
+    try {
+      const plan = await planDryer(db, site, KEY, 'D1', new Date('2026-11-30T07:00:00Z'), now)
+      expect(plan).toMatchObject({ startAt: '2026-11-30T02:00:00.000Z', minutes: 150, avgPrice: 0.15, nowPrice: 0.3 })
+      // Before its time nothing is sent
+      await recordDryers(db, site, KEY, new Date('2026-11-30T01:59:00Z'))
+      expect(sets).toEqual([])
+      await recordDryers(db, site, KEY, new Date('2026-11-30T02:00:30Z'))
+      expect(sets).toEqual([{ puid: 'P1', properties: { Actions: '2' } }])
+      expect((notify.mock.calls.at(-1) as unknown as [unknown, number, string, (l: 'nl') => { title: string }])[3]('nl').title).toBe('Droger is gestart')
+      expect((await getIntegration(db, site.id, 'connectlife', KEY))!.meta.plans).toEqual({})
+    } finally {
+      stopDryer(site.id)
+    }
+  })
+
+  it('gives up and says why when remote start is off', async () => {
+    const db = await freshDb()
+    const { site } = await createAccount(db, 'remote@example.com', 'a-long-password')
+    const plan = { startAt: '2026-11-30T02:00:00.000Z', readyBy: '2026-11-30T07:00:00.000Z', minutes: 120, avgPrice: 0.2, nowPrice: null, setAt: '' }
+    await saveIntegration(db, site.id, 'connectlife', { email: 'a@b.c', password: 'pw' }, { plans: { D1: plan } }, KEY)
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.endsWith('accounts.login')) return Response.json({ UID: 'U1', sessionInfo: { cookieValue: 'C' } })
+      if (url.endsWith('accounts.getJWT')) return Response.json({ id_token: 'JWT' })
+      if (url.endsWith('/oauth/authorize')) return Response.json({ code: 'CODE' })
+      if (url.endsWith('/oauth/token')) return Response.json({ access_token: 'AT', refresh_token: 'RT', expires_in: 3600 })
+      const statusList = props({ machine_status: '1', Current_program_phase: '0', ApplicationPermissions: '1' })
+      return Response.json({ response: { resultCode: 0, deviceList: [{ deviceId: 'D1', puid: 'P1', deviceNickName: 'Droger', deviceTypeCode: '030', offlineState: 1, statusList }] } })
+    })
+    try {
+      await recordDryers(db, site, KEY, new Date('2026-11-30T02:01:00Z'))
+      const msg = (notify.mock.calls.at(-1) as unknown as [unknown, number, string, (l: 'nl') => { title: string; body: string }])[3]('nl')
+      expect(msg.title).toBe('Droger is niet gestart')
+      expect(msg.body).toContain('Op afstand starten staat niet aan')
+      expect((await getIntegration(db, site.id, 'connectlife', KEY))!.meta.plans).toEqual({})
+      await expect(controlDryer(db, site, KEY, 'D1', 'start')).rejects.toMatchObject({ statusCode: 409 })
+      await cancelDryerPlan(db, site, KEY, 'D1')
     } finally {
       stopDryer(site.id)
     }

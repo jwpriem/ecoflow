@@ -1,20 +1,36 @@
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, gte } from 'drizzle-orm'
 import { createError } from 'h3'
 import type { Db } from '../db/client'
 import { dryerCycles, type sites } from '../db/schema'
-import { DRYER_TYPES, type DryerMemory, type DryerState, dryerStep, parseDryer } from '../lib/dryer'
-import { dryerDoneMessage, dryerWaterboxMessage } from '../lib/notifications'
+import {
+  ACTION_VALUE,
+  actionAllowed,
+  canControl,
+  cheapestStart,
+  DRYER_TYPES,
+  type DryerAction,
+  type DryerMemory,
+  type DryerPlan,
+  type DryerState,
+  dryerStep,
+  estimateMinutes,
+  isDrying,
+  parseDryer,
+} from '../lib/dryer'
+import { dryerDoneMessage, dryerStartedMessage, dryerStartFailedMessage, dryerWaterboxMessage } from '../lib/notifications'
 import {
   connectLifeAppliances,
   type ConnectLifeCredentials,
   ConnectLifeError,
   connectLifeLogin,
   connectLifeRefresh,
+  connectLifeSet,
   type ConnectLifeSession,
 } from '../providers/connectlife'
 import { ProviderUnavailableError } from '../providers/http'
 import { getIntegration, markIntegration, updateIntegration } from './integrations'
 import { notify } from './push'
+import { getPrices } from './prices'
 
 type Site = typeof sites.$inferSelect
 type Integration = NonNullable<Awaited<ReturnType<typeof getIntegration<ConnectLifeCredentials>>>>
@@ -125,7 +141,7 @@ export async function readDryers(db: Db, site: Site, key: string, opts: { fresh?
     dryers.push({ id: a.deviceId, name: a.name, online: a.online, state: a.online ? parseDryer(a.status) : null, readAt, lastCycle: await lastCycle(db, site.id, a.deviceId) })
   }
   cache.set(site.id, { at: Date.now(), dryers })
-  const names = list.map((a) => ({ id: a.deviceId, name: a.name, type: a.typeCode, feature: a.featureCode }))
+  const names = list.map((a) => ({ id: a.deviceId, puid: a.puid, name: a.name, type: a.typeCode, feature: a.featureCode }))
   if (JSON.stringify(integ.meta.dryers ?? null) !== JSON.stringify(names)) await updateIntegration(db, integ.row.id, { meta: { ...integ.meta, dryers: names } }, key)
   return dryers
 }
@@ -153,9 +169,111 @@ export function connectLifeHttpError(err: unknown): never {
   throw err
 }
 
+type Known = { id: string; puid: string; name: string }
+const known = (integ: Integration) => (integ.meta.dryers as Known[] | undefined) ?? []
+const plansOf = (integ: Integration) => (integ.meta.plans ?? {}) as Record<string, DryerPlan>
+
+/** The planned starts, for the app: per dryer id */
+export async function dryerPlans(db: Db, site: Site, key: string): Promise<Record<string, DryerPlan>> {
+  const integ = await getIntegration<ConnectLifeCredentials>(db, site.id, 'connectlife', key)
+  return integ ? plansOf(integ) : {}
+}
+
+async function savePlans(db: Db, integ: Integration, plans: Record<string, DryerPlan>, key: string) {
+  await updateIntegration(db, integ.row.id, { meta: { ...integ.meta, plans } }, key)
+  integ.meta = { ...integ.meta, plans }
+}
+
+/** Start, pause or stop a dryer now. Reads it first: the app may only do what the dryer allows. A start cancels a planned one. */
+export async function controlDryer(db: Db, site: Site, key: string, id: string, action: DryerAction): Promise<Dryer> {
+  // Read first: that also keeps the dryers' puids in meta up to date
+  const dryer = (await readDryers(db, site, key, { fresh: true })).find((d) => d.id === id)
+  const integ = await load(db, site, key)
+  const meta = known(integ).find((d) => d.id === id)
+  if (!dryer || !meta) throw createError({ statusCode: 404, statusMessage: 'Unknown dryer' })
+  if (!dryer.state) throw createError({ statusCode: 409, statusMessage: 'The dryer is offline' })
+  if (!canControl(dryer.state)) throw createError({ statusCode: 409, statusMessage: 'The dryer only allows monitoring. Switch on remote start at the dryer.' })
+  if (!actionAllowed(dryer.state, action)) throw createError({ statusCode: 409, statusMessage: 'The dryer can’t do that right now' })
+  await withSession(db, integ, site.id, (s) => connectLifeSet(s, meta.puid, { Actions: ACTION_VALUE[action] }))
+  if (action === 'start' && plansOf(integ)[id]) {
+    const { [id]: _done, ...rest } = plansOf(integ)
+    await savePlans(db, integ, rest, key)
+  }
+  cache.delete(site.id)
+  // The dryer takes a moment to report its new status
+  return (await readDryers(db, site, key, { fresh: true })).find((d) => d.id === id) ?? dryer
+}
+
+/** How long the last completed runs took, in minutes */
+async function pastMinutes(db: Db, siteId: number, applianceId: string, now: Date): Promise<number[]> {
+  const rows = await db
+    .select({ startedAt: dryerCycles.startedAt, endedAt: dryerCycles.endedAt })
+    .from(dryerCycles)
+    .where(and(eq(dryerCycles.siteId, siteId), eq(dryerCycles.applianceId, applianceId), eq(dryerCycles.completed, true), gte(dryerCycles.endedAt, new Date(now.getTime() - 60 * 86_400_000))))
+    .orderBy(desc(dryerCycles.endedAt))
+    .limit(10)
+  return rows.map((r) => (r.endedAt.getTime() - r.startedAt.getTime()) / 60_000)
+}
+
+/**
+ * Plan a start at the cheapest moment so the laundry is dry by `readyBy`. The dryer has to be loaded, a program
+ * picked and remote start switched on; the job then starts it. Replaces an earlier plan for the same dryer.
+ */
+export async function planDryer(db: Db, site: Site, key: string, id: string, readyBy: Date, now = new Date()): Promise<DryerPlan> {
+  if (!(readyBy.getTime() > now.getTime()) || readyBy.getTime() - now.getTime() > 48 * 3_600_000) {
+    throw createError({ statusCode: 400, statusMessage: 'Pick a time in the next 48 hours' })
+  }
+  const dryer = (await readDryers(db, site, key, { fresh: true })).find((d) => d.id === id)
+  if (!dryer) throw createError({ statusCode: 404, statusMessage: 'Unknown dryer' })
+  const integ = await load(db, site, key)
+  if (dryer.state && isDrying(dryer.state)) throw createError({ statusCode: 409, statusMessage: 'The dryer is already running' })
+  const minutes = estimateMinutes(dryer.state, await pastMinutes(db, site.id, id, now))
+  const slots = await getPrices(db, site.id, new Date(now.getTime() - 15 * 60_000), readyBy)
+  const best = cheapestStart(slots, now, readyBy, minutes)
+  if (!best) {
+    throw createError({ statusCode: 400, statusMessage: slots.length ? 'The program doesn’t fit before that time' : 'No prices for that period yet' })
+  }
+  const plan: DryerPlan = { startAt: best.startAt.toISOString(), readyBy: readyBy.toISOString(), minutes, avgPrice: best.avgPrice, nowPrice: best.nowPrice, setAt: now.toISOString() }
+  await savePlans(db, integ, { ...plansOf(integ), [id]: plan }, key)
+  return plan
+}
+
+export async function cancelDryerPlan(db: Db, site: Site, key: string, id: string): Promise<void> {
+  const integ = await load(db, site, key)
+  const { [id]: _gone, ...rest } = plansOf(integ)
+  await savePlans(db, integ, rest, key)
+}
+
+/** A plan that isn't started this long after its time is given up */
+const PLAN_GRACE_MS = 30 * 60_000
+
+/** One planned start in the job: start the dryer when it's time, or give up and say why */
+async function runPlan(db: Db, site: Site, integ: Integration, d: Dryer, plan: DryerPlan, now: Date): Promise<'keep' | 'drop'> {
+  // Started some other way, or past the time it had to be ready: nothing left to do
+  if ((d.state && (isDrying(d.state) || d.state.status === 'running')) || now.getTime() > Date.parse(plan.readyBy)) return 'drop'
+  if (now.getTime() < Date.parse(plan.startAt)) return 'keep'
+  const late = now.getTime() - Date.parse(plan.startAt) > PLAN_GRACE_MS
+  const fail = async (reason: 'offline' | 'remote' | 'off' | 'refused') => {
+    await notify(db, site.id, 'appliance', dryerStartFailedMessage(d, reason))
+    return 'drop' as const
+  }
+  if (!d.state) return late ? fail('offline') : 'keep'
+  if (d.state.status === 'off') return fail('off')
+  if (!canControl(d.state)) return fail('remote')
+  const puid = known(integ).find((k) => k.id === d.id)?.puid
+  if (!puid) return fail('refused')
+  try {
+    await withSession(db, integ, site.id, (s) => connectLifeSet(s, puid, { Actions: ACTION_VALUE.start }))
+  } catch {
+    return fail('refused')
+  }
+  await notify(db, site.id, 'appliance', dryerStartedMessage(d, new Date(now.getTime() + plan.minutes * 60_000), plan.avgPrice, site.timezone))
+  return 'drop'
+}
+
 /**
  * The 1-minute job: read the dryers, follow each run, book it when it stops drying and send a notification when
- * it is done or the water container is full. What a run has done so far is kept in the connection's meta, so a
+ * it is done or the water container is full. A planned start is sent when its time has come. What a run has done so far is kept in the connection's meta, so a
  * restart of the server doesn't lose it.
  */
 export async function recordDryers(db: Db, site: Site, key: string, now = new Date()): Promise<{ skipped: string } | { dryers: number; booked: number }> {
@@ -182,7 +300,16 @@ export async function recordDryers(db: Db, site: Site, key: string, now = new Da
       } else await notify(db, site.id, 'appliance', dryerWaterboxMessage(d))
     }
   }
-  if (JSON.stringify(before) !== JSON.stringify(runs)) await updateIntegration(db, integ.row.id, { meta: { ...integ.meta, runs } }, key)
+  const plans = plansOf(integ)
+  const left: Record<string, DryerPlan> = {}
+  for (const [id, plan] of Object.entries(plans)) {
+    const d = dryers.find((x) => x.id === id)
+    if (d && (await runPlan(db, site, integ, d, plan, now)) === 'keep') left[id] = plan
+  }
+  if (JSON.stringify(before) !== JSON.stringify(runs) || JSON.stringify(plans) !== JSON.stringify(left)) {
+    await updateIntegration(db, integ.row.id, { meta: { ...integ.meta, runs, plans: left } }, key)
+  }
+  if (Object.keys(plans).length !== Object.keys(left).length) cache.delete(site.id)
   if (booked) cache.delete(site.id)
   return { dryers: dryers.length, booked }
 }
