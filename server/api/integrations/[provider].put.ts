@@ -19,7 +19,7 @@ import { runStrategy } from '../../services/strategy'
 import { syncTibberApp } from '../../services/tibberEv'
 import { readZeekrVehicles, syncZeekrVehicles } from '../../services/zeekr'
 import { stopMidea, syncMidea } from '../../services/midea'
-import { syncTuya } from '../../services/tuya'
+import { startTuyaLogin, testTuya } from '../../services/tuya'
 
 const FIELDS: Record<Provider, string[]> = {
   tibber: ['token'],
@@ -32,7 +32,7 @@ const FIELDS: Record<Provider, string[]> = {
   sonos: ['clientId', 'clientSecret'],
   abrp: ['apiKey'],
   midea: ['email', 'password'],
-  tuya: ['accessId', 'accessSecret', 'deviceId'],
+  tuya: ['userCode'],
 }
 
 /** Settings in `meta` the client may set, per provider, each with its check. Anything else in body.meta is ignored. */
@@ -95,6 +95,14 @@ export default defineEventHandler(async (event) => {
       (err: Error) => ({ error: (err as any).statusMessage ?? err.message }),
     )
     return { ok: !('error' in r), error: 'error' in r ? r.error : null, meta: (await getIntegration(db, site.id, 'sonos', key))?.meta ?? {} }
+  }
+
+  // Tuya: a User Code starts the QR sign-in (finished by POST /api/tuya/login); without one, test the stored sign-in
+  if (provider === 'tuya') {
+    const userCode = String(body.credentials?.userCode ?? '').trim()
+    if (body.credentials && !userCode) throw createError({ statusCode: 400, statusMessage: 'userCode is required' })
+    const r = userCode ? await startTuyaLogin(db, site, userCode, key) : await testTuya(db, site, key)
+    return { ok: !r.error, error: r.error ?? null, meta: (await getIntegration(db, site.id, 'tuya', key))?.meta ?? {} }
   }
 
   const existing = await getIntegration<Record<string, string>>(db, site.id, provider, key)
@@ -162,13 +170,6 @@ export default defineEventHandler(async (event) => {
   if (provider === 'midea') {
     stopMidea(site.id)
     const r = await syncMidea(db, site, key)
-    const synced = await getIntegration(db, site.id, provider, key)
-    return { ok: !r.error, error: r.error ?? null, meta: synced?.meta ?? meta }
-  }
-
-  // Reads the Tuya sensor once, so a wrong ID or an expired cloud project shows straight away
-  if (provider === 'tuya') {
-    const r = await syncTuya(db, site, key)
     const synced = await getIntegration(db, site.id, provider, key)
     return { ok: !r.error, error: r.error ?? null, meta: synced?.meta ?? meta }
   }
