@@ -4,7 +4,6 @@
       <img class="logo" :src="`/brand/wattswise-logo-${sky === 'night' ? 'dark' : 'light'}.svg`" alt="WattsWise" />
       <span v-if="d" class="top-right">
         <WeatherNow :weather="d.weather" :indoor="d.indoor" :location="d.location" :now="d.now" class="top-weather" />
-        <span class="clock"><span class="dot live" /> {{ time(d.now) }}</span>
       </span>
     </header>
     <!-- A failed refresh keeps the last data on screen and says how old it is -->
@@ -461,7 +460,6 @@ onBeforeUnmount(() => {
 .logo { height: 26px; width: auto; display: block; }
 .top-right { display: inline-flex; align-items: center; gap: 14px; }
 .top-weather { font-size: 14px; color: var(--text); }
-.clock { font-size: 14px; color: var(--text-2); display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
 
 /* The status sentence: Archivo at full width is the page's voice */
 .status { margin-bottom: 36px; }
