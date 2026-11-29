@@ -20,6 +20,7 @@ import { syncTibberApp } from '../../services/tibberEv'
 import { readZeekrVehicles, syncZeekrVehicles } from '../../services/zeekr'
 import { stopMidea, syncMidea } from '../../services/midea'
 import { startTuyaLogin, testTuya } from '../../services/tuya'
+import { stopDryer, syncConnectLife } from '../../services/dryer'
 
 const FIELDS: Record<Provider, string[]> = {
   tibber: ['token'],
@@ -33,6 +34,7 @@ const FIELDS: Record<Provider, string[]> = {
   abrp: ['apiKey'],
   midea: ['email', 'password'],
   tuya: ['userCode'],
+  connectlife: ['email', 'password'],
 }
 
 /** Settings in `meta` the client may set, per provider, each with its check. Anything else in body.meta is ignored. */
@@ -170,6 +172,14 @@ export default defineEventHandler(async (event) => {
   if (provider === 'midea') {
     stopMidea(site.id)
     const r = await syncMidea(db, site, key)
+    const synced = await getIntegration(db, site.id, provider, key)
+    return { ok: !r.error, error: r.error ?? null, meta: synced?.meta ?? meta }
+  }
+
+  // Signs in to ConnectLife and lists the tumble dryers on the account
+  if (provider === 'connectlife') {
+    stopDryer(site.id)
+    const r = await syncConnectLife(db, site, key)
     const synced = await getIntegration(db, site.id, provider, key)
     return { ok: !r.error, error: r.error ?? null, meta: synced?.meta ?? meta }
   }

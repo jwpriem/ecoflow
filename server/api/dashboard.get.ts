@@ -93,7 +93,7 @@ export default defineEventHandler(async (event) => {
       // Experimental connections stay invisible to a household without them, even with credentials still stored
       integrations: (experimental ? ints : ints.filter((i) => !isExperimentalProvider(i.provider))).map(({ provider, status }) => ({ provider, status })),
     },
-    // Around the house on Home: whether there are lights, cameras and air conditioners to show, the last ring at the door,
+    // Around the house on Home: whether there are lights, cameras, air conditioners and dryers to show, the last ring at the door,
     // and for the owner the morning music's speakers, music and volume, which the music button starts from
     around: experimental
       ? {
@@ -101,6 +101,7 @@ export default defineEventHandler(async (event) => {
           security: !!ints.find((i) => i.provider === 'nest')?.meta.authorized,
           doorbell: lastRing(ints.find((i) => i.provider === 'nest')?.meta ?? {}),
           airco: ints.some((i) => i.provider === 'midea'),
+          dryer: ints.some((i) => i.provider === 'connectlife'),
           music: role === 'owner' ? homeMusic(ints.find((i) => i.provider === 'sonos')?.meta) : null,
         }
       : null,

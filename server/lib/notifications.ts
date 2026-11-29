@@ -29,6 +29,7 @@ const PROVIDER_NAME: Record<string, Record<Locale, string>> = {
   abrp: { en: 'A Better Routeplanner', nl: 'A Better Routeplanner' },
   midea: { en: 'Midea (air conditioner)', nl: 'Midea (airco)' },
   tuya: { en: 'Tuya (indoor temperature)', nl: 'Tuya (binnentemperatuur)' },
+  connectlife: { en: 'ConnectLife (dryer)', nl: 'ConnectLife (droger)' },
 }
 
 /** Only grid charging and discharging are worth a notification; the other modes are the quiet default. */
@@ -163,4 +164,25 @@ export function nestEventMessage(kind: 'chime' | 'person' | 'motion', camera: { 
   }[kind]
   const tag = kind === 'chime' ? `nest-ring-${camera.id}-${at.getTime()}` : `nest-${camera.id}`
   return (l) => ({ ...text[l], url, tag })
+}
+
+/** The dryer is done: how long it took and what it used. Replaces an earlier one for the same dryer. */
+export function dryerDoneMessage(dryer: { id: string; name: string }, cycle: { startedAt: Date; endedAt: Date; kwh: number | null }): LocalizedPush {
+  return (l) => {
+    const took = duration(cycle.endedAt.getTime() - cycle.startedAt.getTime(), l)
+    const kwh = cycle.kwh == null ? null : l === 'nl' ? cycle.kwh.toFixed(1).replace('.', ',') : cycle.kwh.toFixed(1)
+    const body =
+      l === 'nl'
+        ? `De was is droog na ${took}${kwh ? `, ${kwh} kWh gebruikt` : ''}. Haal hem eruit voor hij kreukt.`
+        : `The laundry is dry after ${took}${kwh ? `, ${kwh} kWh used` : ''}. Take it out before it creases.`
+    return { title: l === 'nl' ? `${dryer.name} is klaar` : `${dryer.name} is done`, body, url: '/', tag: `dryer-${dryer.id}` }
+  }
+}
+
+/** The dryer's water container is full: it stops until it is emptied */
+export function dryerWaterboxMessage(dryer: { id: string; name: string }): LocalizedPush {
+  return (l) =>
+    l === 'nl'
+      ? { title: `Waterbak van ${dryer.name} is vol`, body: 'Leeg de waterbak, anders stopt de droger.', url: '/', tag: `dryer-water-${dryer.id}` }
+      : { title: `${dryer.name}: water container full`, body: 'Empty the water container, or the dryer stops.', url: '/', tag: `dryer-water-${dryer.id}` }
 }

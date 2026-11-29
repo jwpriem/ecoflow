@@ -7,7 +7,7 @@ import { experimentalSite } from './experimental'
 import { ownerEmail } from './members'
 import { decryptJson, encryptJson } from '../utils/crypto'
 
-export const PUSH_TOPICS: PushTopic[] = ['plan', 'prices', 'errors', 'daily', 'car', 'doorbell', 'camera']
+export const PUSH_TOPICS: PushTopic[] = ['plan', 'prices', 'errors', 'daily', 'car', 'doorbell', 'camera', 'appliance']
 
 export interface PushMessage {
   title: string
@@ -74,8 +74,8 @@ export function sendOptions(endpoint: string, topic: PushTopic | null, tag: stri
  */
 export async function notify(db: Db, siteId: number, topic: PushTopic | null, msg: PushMessage | LocalizedPush, only?: string) {
   try {
-    // Car and camera notifications come from the experimental integrations: never for a household without them
-    if ((topic === 'car' || topic === 'doorbell' || topic === 'camera') && !(await experimentalSite(db, siteId))) return { sent: 0, failed: 0, error: 'Not available for this household' }
+    // Car, camera and appliance notifications come from the experimental integrations: never for a household without them
+    if ((topic === 'car' || topic === 'doorbell' || topic === 'camera' || topic === 'appliance') && !(await experimentalSite(db, siteId))) return { sent: 0, failed: 0, error: 'Not available for this household' }
     const subs = await db
       .select()
       .from(pushSubscriptions)

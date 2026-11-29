@@ -134,7 +134,7 @@ export const householdInvites = pgTable(
   (t) => [index('household_invites_site').on(t.siteId)],
 )
 
-export type Provider = 'tibber' | 'solaredge' | 'ecoflow_official' | 'zeekr' | 'tibber_app' | 'hue' | 'nest' | 'sonos' | 'abrp' | 'midea' | 'tuya'
+export type Provider = 'tibber' | 'solaredge' | 'ecoflow_official' | 'zeekr' | 'tibber_app' | 'hue' | 'nest' | 'sonos' | 'abrp' | 'midea' | 'tuya' | 'connectlife'
 
 export const integrations = pgTable(
   'integrations',
@@ -271,6 +271,24 @@ export const aircoSamples = pgTable(
     outdoorC: doublePrecision('outdoor_c'),
   },
   (t) => [index('airco_samples_site_appliance_ts').on(t.siteId, t.applianceId, t.ts)],
+)
+
+/** Every drying run of a ConnectLife tumble dryer, booked when it stops drying */
+export const dryerCycles = pgTable(
+  'dryer_cycles',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    siteId: integer('site_id').notNull().references(() => sites.id, { onDelete: 'cascade' }),
+    /** ConnectLife's deviceId */
+    applianceId: text('appliance_id').notNull(),
+    startedAt: ts('started_at').notNull(),
+    endedAt: ts('ended_at').notNull(),
+    program: text('program'),
+    kwh: doublePrecision('kwh'),
+    /** Ran to its end, or stopped halfway */
+    completed: boolean('completed').notNull().default(true),
+  },
+  (t) => [index('dryer_cycles_site_ended').on(t.siteId, t.endedAt)],
 )
 
 /** Prices in EUR/kWh per slot. total = what you pay for importing (incl. energy tax + VAT). */
@@ -410,7 +428,7 @@ export const commandsLog = pgTable(
   (t) => [index('commands_device_ts').on(t.deviceId, t.ts)],
 )
 
-export type PushTopic = 'plan' | 'prices' | 'errors' | 'daily' | 'car' | 'doorbell' | 'camera'
+export type PushTopic = 'plan' | 'prices' | 'errors' | 'daily' | 'car' | 'doorbell' | 'camera' | 'appliance'
 
 /** One row per browser/phone that allowed notifications (Web Push). */
 export const pushSubscriptions = pgTable(
@@ -423,7 +441,7 @@ export const pushSubscriptions = pgTable(
     endpoint: text('endpoint').notNull().unique(),
     p256dh: text('p256dh').notNull(),
     auth: text('auth').notNull(),
-    topics: jsonb('topics').$type<PushTopic[]>().notNull().default(['plan', 'prices', 'errors', 'daily', 'doorbell']),
+    topics: jsonb('topics').$type<PushTopic[]>().notNull().default(['plan', 'prices', 'errors', 'daily', 'doorbell', 'appliance']),
     userAgent: text('user_agent'),
     /** Language this device shows notifications in */
     locale: text('locale').$type<Locale>().notNull().default('nl'),

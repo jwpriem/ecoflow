@@ -274,6 +274,9 @@
                   {{ m.settings.aircoBelow }} <NuxtLink to="/settings/airco">{{ m.settings.sections.airco }}</NuxtLink>.
                 </p>
               </template>
+              <p v-if="i.provider === 'connectlife' && i.configured && i.status === 'ok'" class="small muted">
+                {{ m.settings.dryerFound(((i.meta.dryers as any[]) ?? []).map((d) => d.name)) }}
+              </p>
               <template v-if="i.provider === 'tuya' && i.configured">
                 <p v-if="i.meta.authorized && i.meta.sensor" class="small muted">{{ m.settings.tuyaSensor(String(i.meta.sensor)) }}</p>
                 <!-- The Smart Life app scans this to sign WattsWise in; polled until confirmed or expired -->
@@ -535,8 +538,8 @@ const { setToken, me, loadMe, experimental, isAdmin } = useAuth()
 const push = usePush()
 // Steering and the connections are the owner's; a member sees them but can't change them
 const isOwner = computed(() => me.value?.member === 'owner')
-// Car notifications only exist with the experimental integrations
-const pushTopics = computed(() => PUSH_TOPICS.filter((t) => !['car', 'doorbell', 'camera'].includes(t) || experimental.value))
+// Car, camera and dryer notifications only exist with the experimental integrations
+const pushTopics = computed(() => PUSH_TOPICS.filter((t) => !['car', 'doorbell', 'camera', 'appliance'].includes(t) || experimental.value))
 
 function pickLocale(l: Locale) {
   setLocale(l)
@@ -571,6 +574,7 @@ const INFO: Record<string, { icon: string; tile: string; fields: Field[] }> = {
   abrp: { icon: 'route', tile: 'var(--sys-blue)', fields: [{ key: 'apiKey', secret: true }] },
   midea: { icon: 'snowflake', tile: 'var(--sys-blue)', fields: [{ key: 'email' }, { key: 'password', secret: true }] },
   tuya: { icon: 'house', tile: 'var(--surface-3)', fields: [{ key: 'userCode' }] },
+  connectlife: { icon: 'dryer', tile: 'var(--surface-3)', fields: [{ key: 'email' }, { key: 'password', secret: true }] },
 }
 
 const integrations = ref<any[]>([])
@@ -616,7 +620,7 @@ watch(tuyaQr, (qr) => {
   if (qr && !tuyaPoll && isOwner.value) startTuyaPoll()
 })
 
-const forms = reactive<Record<string, Record<string, string>>>({ tibber: {}, solaredge: {}, ecoflow_official: {}, zeekr: {}, tibber_app: {}, hue: {}, nest: {}, sonos: {}, abrp: {}, midea: {}, tuya: {} })
+const forms = reactive<Record<string, Record<string, string>>>({ tibber: {}, solaredge: {}, ecoflow_official: {}, zeekr: {}, tibber_app: {}, hue: {}, nest: {}, sonos: {}, abrp: {}, midea: {}, tuya: {}, connectlife: {} })
 const results = reactive<Record<string, { ok: boolean; text: string } | undefined>>({})
 const busy = ref('')
 const homeId = ref('')

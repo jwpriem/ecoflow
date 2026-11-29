@@ -285,6 +285,24 @@ export const nl: Messages = {
     aircoIndoor: (t: string) => `binnen ${t}`,
     aircoPower: (name: string, on: boolean) => `Zet ${name} ${on ? 'uit' : 'aan'}`,
     aircoFailed: 'Kon de airco niet bereiken. Probeer het opnieuw.',
+    dryer: {
+      drying: (program: string, left: string) => (program ? `${program} · nog ${left}` : `Nog ${left}`),
+      dryingNow: 'Droogt',
+      paused: (left: string) => `Gepauzeerd · nog ${left}`,
+      delayed: 'Start straks',
+      antiCrease: 'Klaar, kreukbescherming draait',
+      finished: 'Klaar',
+      idle: 'Uit',
+      last: (kwh: string, when: string) => `Laatste beurt ${when}, ${kwh} kWh`,
+      lastNoKwh: (when: string) => `Laatste beurt ${when}`,
+      waterbox: 'Waterbak vol',
+      filter: 'Filter schoonmaken',
+      error: (c: number) => `Foutcode ${c}`,
+      offline: 'Offline',
+      hours: (h: number, min: number) => (min ? `${h} u ${min} min` : `${h} u`),
+      minutes: (min: number) => `${min} min`,
+      programs: { auto: 'Auto', allergyCare: 'Allergie', refresh: 'Opfrissen', sportswear: 'Sportkleding', towels: 'Handdoeken', time: 'Tijd', cotton: 'Katoen', babyCare: 'Babykleding', synthetic: 'Synthetisch', wool: 'Wol', delicates: 'Fijne was', quick30: 'Snel 30′', shirts: 'Overhemden', bedding: 'Beddengoed', down: 'Dons', eco: 'Eco' },
+    },
     music: {
       row: 'Muziek',
       title: 'Muziek starten',
@@ -688,6 +706,7 @@ export const nl: Messages = {
     tuyaNotSignedIn: 'Nog niet ingelogd: sla je User Code op om een QR-code te krijgen.',
     aircoFound: (n: number) => `Ingelogd, ${n === 1 ? '1 airco' : `${n} airco’s`} gevonden.`,
     aircoBelow: 'Bedienen doe je bij',
+    dryerFound: (names: string[]) => (names.length ? `Ingelogd, gevonden: ${names.join(', ')}. De status staat op Home.` : 'Ingelogd, maar er staat geen droger op dit account.'),
     airco: {
       loading: 'Airco uitlezen…',
       none: 'Geen airco op dit Midea-account.',
@@ -872,6 +891,10 @@ export const nl: Messages = {
         title: 'Sonos',
         help: 'Control API: maak op developer.sonos.com een control-integratie met een key en de redirect-URI hieronder, sla de key en het secret hier op en log daarna in met je Sonos-account. Dan kun je een box kiezen die het belgeluid speelt als de Nest-deurbel gaat.',
       },
+      connectlife: {
+        title: 'ConnectLife (droger)',
+        help: 'Het e-mailadres en wachtwoord van je ConnectLife-app (Hisense, Gorenje, ASKO). WattsWise leest de droger elke minuut uit: status en resterende tijd op Home, een melding als hij klaar is of de waterbak vol zit, en het verbruik van elke beurt. Aangemeld met Apple of Google? Stel dan eerst een wachtwoord in met “Wachtwoord vergeten” in de ConnectLife-app. Onofficieel: WattsWise logt in zoals de app dat doet, en dat kan na een update van de app ophouden met werken.',
+      },
       midea: {
         title: 'Midea (airco)',
         help: 'Het e-mailadres en wachtwoord van je Midea SmartHome-app. WattsWise logt in bij de Midea-cloud zoals de app dat doet en leest en bedient je airco’s van daaruit. Onofficieel: het kan na een update van de Midea-app ophouden met werken. Midea staat maar een paar ingelogde apparaten per account toe; weigert het, gebruik dan een tweede SmartHome-account waarmee de airco gedeeld is.',
@@ -990,11 +1013,18 @@ export const nl: Messages = {
       car: { label: 'Auto aangesloten', help: 'Vraagt wanneer je weg moet als je thuis de stekker in de auto steekt' },
       doorbell: { label: 'Aanbellen', help: 'Als iemand op je Nest-deurbel drukt' },
       camera: { label: 'Beweging en personen', help: 'Als een Nest-camera beweging of een persoon ziet, hooguit eens per 3 minuten per camera' },
+      appliance: { label: 'Droger', help: 'Als de droger klaar is of de waterbak vol zit' },
     },
     enableFailed: 'Kon meldingen niet aanzetten',
     testFailed: 'Test mislukt',
   },
   server: {
+    'Connect ConnectLife in Settings first': 'Koppel eerst ConnectLife bij Instellingen',
+    'No tumble dryer on this ConnectLife account': 'Geen droger op dit ConnectLife-account',
+    'ConnectLife did not accept this e-mail address and password. Signed up with Apple or Google? Set a password with “Forgot password” in the ConnectLife app.':
+      'ConnectLife accepteert dit e-mailadres en wachtwoord niet. Aangemeld met Apple of Google? Stel een wachtwoord in met “Wachtwoord vergeten” in de ConnectLife-app.',
+    'Accept the updated terms in the ConnectLife app first (switch the app to English and restart it if they don’t show)':
+      'Accepteer eerst de nieuwe voorwaarden in de ConnectLife-app (zet de app op Engels en herstart hem als ze niet verschijnen)',
     'Zeekr is not connected': 'Zeekr is niet gekoppeld',
     'Bad charge limit': 'Kies een laadlimiet van 50% tot 100%',
     'Connect Sonos in Settings first': 'Koppel eerst Sonos bij Instellingen',

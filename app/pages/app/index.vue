@@ -133,7 +133,7 @@
 
       <!-- The house itself, one line each: which lamps are on (and all off in one tap), each air conditioner
            (on and off with its round button, the rest in Settings), music on Sonos and the last ring at the door -->
-      <section v-if="lightsSum || aircos.length || music || d.around?.security" class="block house" style="--o: 9">
+      <section v-if="lightsSum || aircos.length || dryers.length || music || d.around?.security" class="block house" style="--o: 9">
         <div v-if="lightsSum" class="house-row">
           <NuxtLink to="/lights" class="hr-main">
             <span class="hr-glow" :style="glow(lightsSum.rgb, lightsSum.brightness)" aria-hidden="true" />
@@ -158,6 +158,16 @@
           >
             <AppIcon name="power" />
           </button>
+        </div>
+        <!-- Each dryer on ConnectLife: what it is doing and how long it still takes, or its last run -->
+        <div v-for="t in dryers" :key="t.id" class="house-row">
+          <NuxtLink to="/settings/connections" class="hr-main">
+            <span class="hr-icon" :class="{ on: dryerOn(t) }" aria-hidden="true"><AppIcon name="dryer" /></span>
+            <span class="hr-text">
+              <span class="hr-title">{{ t.name }}</span>
+              <span class="hr-detail" :class="{ error: !!dryerWarn(t) }" role="status">{{ dryerText(t) }}</span>
+            </span>
+          </NuxtLink>
         </div>
         <!-- Music now: a sheet to pick the music and volume, starting from the morning music's -->
         <div v-if="music" class="house-row">
@@ -215,14 +225,14 @@ const error = ref<any>(null)
 const loading = ref(false)
 const sky = useState<'day' | 'night'>('sky', () => 'day')
 const { view, animate } = useFlowView()
-const { m } = useLocale()
+const { m, locale } = useLocale()
 const { carStatus } = useCarStatus()
 const { loadMe } = useAuth()
 const viewOptions = computed(() => [
   { value: 'clean' as const, label: m.value.home.viewClean },
   { value: 'detailed' as const, label: m.value.home.viewHouse },
 ])
-const PROVIDER: Record<string, string> = { tibber: 'Tibber', solaredge: 'SolarEdge', ecoflow_official: 'EcoFlow', zeekr: 'Zeekr', tibber_app: 'Tibber app', hue: 'Philips Hue', nest: 'Google Nest', sonos: 'Sonos', abrp: 'ABRP', midea: 'Midea', tuya: 'Tuya' }
+const PROVIDER: Record<string, string> = { tibber: 'Tibber', solaredge: 'SolarEdge', ecoflow_official: 'EcoFlow', zeekr: 'Zeekr', tibber_app: 'Tibber app', hue: 'Philips Hue', nest: 'Google Nest', sonos: 'Sonos', abrp: 'ABRP', midea: 'Midea', tuya: 'Tuya', connectlife: 'ConnectLife' }
 const cents = (p: number) => `${num(p * 100, 1)} ct`
 
 async function load() {
@@ -242,6 +252,7 @@ async function load() {
     error.value = null
     loadLights()
     loadAircos()
+    loadDryers()
   } catch (e) {
     error.value = e
   } finally {
@@ -327,6 +338,60 @@ async function toggleAirco(a: Airco) {
   } finally {
     aircoBusy.value = ''
   }
+}
+
+// The dryers for the same block. The server follows them every minute; Home asks at most once a minute.
+interface DryerCycle { endedAt: string; kwh: number | null }
+interface DryerState { status: 'off' | 'standby' | 'running' | 'paused'; phase: 'idle' | 'delayed' | 'drying' | 'antiCrease' | 'finished' | null; program: string | null; remainingMin: number | null; waterboxFull: boolean; filterDirty: boolean; errorCode: number }
+interface Dryer { id: string; name: string; online: boolean; state: DryerState | null; lastCycle: DryerCycle | null }
+const dryers = ref<Dryer[]>([])
+let dryersAt = 0
+async function loadDryers() {
+  if (!d.value?.around?.dryer || Date.now() - dryersAt < 60_000) return
+  dryersAt = Date.now()
+  try {
+    dryers.value = (await api<{ dryers: Dryer[] }>('/api/dryer')).dryers
+  } catch {
+    // Home stays as it is; Settings › Connections says what is wrong with ConnectLife
+  }
+}
+const dryerOn = (t: Dryer) => t.state?.status === 'running' || t.state?.status === 'paused'
+function dryerWarn(t: Dryer): string {
+  const s = t.state
+  const x = m.value.home.dryer
+  if (!s) return ''
+  if (s.errorCode) return x.error(s.errorCode)
+  if (s.waterboxFull) return x.waterbox
+  if (s.filterDirty && !dryerOn(t)) return x.filter
+  return ''
+}
+function dryerLeft(min: number | null): string {
+  const x = m.value.home.dryer
+  if (min == null) return ''
+  return min >= 60 ? x.hours(Math.floor(min / 60), min % 60) : x.minutes(min)
+}
+/** 14:05 today, otherwise the day as well: "di 14:05" */
+function dryerWhen(iso: string): string {
+  const at = new Date(iso)
+  if (at.toDateString() === new Date(d.value?.now ?? Date.now()).toDateString()) return time(at)
+  return `${at.toLocaleDateString(locale.value === 'nl' ? 'nl-NL' : 'en-GB', { weekday: 'short' })} ${time(at)}`
+}
+function dryerText(t: Dryer): string {
+  const x = m.value.home.dryer
+  const s = t.state
+  if (!s) return x.offline
+  const warn = dryerWarn(t)
+  let text: string
+  if (s.phase === 'antiCrease') text = x.antiCrease
+  else if (s.phase === 'finished') text = x.finished
+  else if (s.phase === 'delayed') text = x.delayed
+  else if (s.status === 'paused') text = s.remainingMin == null ? x.dryingNow : x.paused(dryerLeft(s.remainingMin))
+  else if (s.status === 'running') text = s.remainingMin == null ? x.dryingNow : x.drying(x.programs[s.program ?? ''] ?? '', dryerLeft(s.remainingMin))
+  else if (t.lastCycle) {
+    const when = dryerWhen(t.lastCycle.endedAt)
+    text = t.lastCycle.kwh == null ? x.lastNoKwh(when) : x.last(num(t.lastCycle.kwh, 1), when)
+  } else text = x.idle
+  return warn ? `${warn} · ${text}` : text
 }
 
 // Music on Sonos: the morning music's speakers, music and volume, for the owner only (the dashboard leaves it null otherwise)
