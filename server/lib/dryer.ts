@@ -12,6 +12,7 @@ export type DryerStatus = 'off' | 'standby' | 'running' | 'paused'
 export type DryerPhase = 'idle' | 'delayed' | 'drying' | 'antiCrease' | 'finished'
 /** ApplicationPermissions: what the app may do. `start` only when remote start was switched on at the dryer. */
 export type DryerAccess = 'none' | 'monitor' | 'control' | 'start'
+export type DryerTarget = 'wardrobe' | 'ironing' | 'extraDry'
 
 export interface DryerState {
   status: DryerStatus
@@ -21,6 +22,13 @@ export interface DryerState {
   remainingMin: number | null
   /** The selected program's full length */
   totalMin: number | null
+  /** How long the program has been running */
+  elapsedMin: number | null
+  /** Goal: in the wardrobe, ready to iron, extra dry (the app's "Doel") */
+  target: DryerTarget | null
+  /** Dryness level (the app's "Droogniveau") */
+  dryLevel: 'low' | 'medium' | 'high' | null
+  childLock: boolean | null
   doorOpen: boolean | null
   waterboxFull: boolean
   filterDirty: boolean
@@ -33,6 +41,8 @@ export interface DryerState {
 
 const STATUS: Record<string, DryerStatus> = { '0': 'off', '1': 'standby', '2': 'running', '3': 'paused' }
 const PHASE: Record<string, DryerPhase> = { '0': 'idle', '1': 'delayed', '2': 'drying', '3': 'drying', '4': 'antiCrease', '5': 'finished' }
+const TARGET: Record<string, DryerTarget> = { '1': 'wardrobe', '2': 'ironing', '3': 'extraDry' }
+const LEVEL: Record<string, 'low' | 'medium' | 'high'> = { '1': 'low', '2': 'medium', '3': 'high' }
 const ACCESS: Record<string, DryerAccess> = { '0': 'none', '1': 'monitor', '2': 'control', '3': 'start' }
 export const DRYER_PROGRAMS: Record<string, string> = {
   '1': 'auto',
@@ -76,6 +86,10 @@ export function parseDryer(p: Record<string, string>): DryerState | null {
     program: DRYER_PROGRAMS[p.Selected_program_ID ?? ''] ?? null,
     remainingMin: remaining != null && remaining >= 0 ? remaining : null,
     totalMin: positive(int(p.Selected_program_total_time_in_minutes) ?? int(p.Selected_program_total_time)),
+    elapsedMin: positive(int(p.Selected_program_total_running_time_in_minutes) ?? int(p.Selected_program_total_running_time)),
+    target: TARGET[p.dry_time ?? ''] ?? null,
+    dryLevel: LEVEL[p.Dry_Level ?? ''] ?? null,
+    childLock: p.Child_lock === '1' ? true : p.Child_lock === '0' ? false : null,
     doorOpen: door === '1' ? true : door === '2' ? false : null,
     waterboxFull: p.Waterbox_Full === '1' || p.Waterbox_Full === '2',
     filterDirty: p.Clean_Filter === '1' || p.Clean_Filter === '2',
@@ -242,4 +256,16 @@ export interface DryerPlan {
   avgPrice: number
   nowPrice: number | null
   setAt: string
+}
+
+/**
+ * How far the program is, 0-1: what has run against what has run plus what is left, else the time left against
+ * the program's length. Null when the dryer doesn't say.
+ */
+export function dryerProgress(s: Pick<DryerState, 'remainingMin' | 'totalMin' | 'elapsedMin'>): number | null {
+  const { remainingMin: left, totalMin: total, elapsedMin: ran } = s
+  if (left == null) return null
+  const whole = ran != null ? ran + left : total
+  if (!whole || whole <= 0) return null
+  return Math.min(1, Math.max(0, 1 - left / whole))
 }
