@@ -274,7 +274,16 @@
                   {{ m.settings.aircoBelow }} <NuxtLink to="/settings/airco">{{ m.settings.sections.airco }}</NuxtLink>.
                 </p>
               </template>
-              <p v-if="i.provider === 'tuya' && i.configured && i.status === 'ok' && i.meta.sensor" class="small muted">{{ m.settings.tuyaSensor(String(i.meta.sensor)) }}</p>
+              <template v-if="i.provider === 'tuya' && i.configured">
+                <p v-if="i.meta.authorized && i.meta.sensor" class="small muted">{{ m.settings.tuyaSensor(String(i.meta.sensor)) }}</p>
+                <!-- The Smart Life app scans this to sign WattsWise in; polled until confirmed or expired -->
+                <div v-else-if="!i.meta.authorized && tuyaQr && isOwner" class="tuya-qr">
+                  <p class="small">{{ m.settings.tuyaScan }}</p>
+                  <!-- eslint-disable-next-line vue/no-v-html -->
+                  <div class="qr" role="img" :aria-label="m.settings.tuyaScan" v-html="tuyaQr" />
+                </div>
+                <p v-else-if="!i.meta.authorized" class="small muted">{{ m.settings.tuyaNotSignedIn }}</p>
+              </template>
               <p v-if="i.provider === 'tibber_app' && i.configured" class="small muted">
                 {{ m.settings.tibberApp((i.meta.vehicles as any[])?.length ?? 0, (i.meta.chargers as any[])?.length ?? 0) }}
               </p>
@@ -513,6 +522,7 @@
 </template>
 
 <script setup lang="ts">
+import { renderSVG } from 'uqr'
 import type { Locale } from '~/composables/useLocale'
 import type { SettingsSection } from '~/utils/settingsSections'
 
@@ -560,10 +570,52 @@ const INFO: Record<string, { icon: string; tile: string; fields: Field[] }> = {
   sonos: { icon: 'speaker', tile: 'var(--surface-3)', fields: [{ key: 'clientId' }, { key: 'clientSecret', secret: true }] },
   abrp: { icon: 'route', tile: 'var(--sys-blue)', fields: [{ key: 'apiKey', secret: true }] },
   midea: { icon: 'snowflake', tile: 'var(--sys-blue)', fields: [{ key: 'email' }, { key: 'password', secret: true }] },
-  tuya: { icon: 'house', tile: 'var(--surface-3)', fields: [{ key: 'accessId' }, { key: 'accessSecret', secret: true }, { key: 'deviceId' }] },
+  tuya: { icon: 'house', tile: 'var(--surface-3)', fields: [{ key: 'userCode' }] },
 }
 
 const integrations = ref<any[]>([])
+// Tuya: the QR code for the Smart Life app while a sign-in is waiting, and the poll that finishes it
+const tuya = computed(() => integrations.value.find((i) => i.provider === 'tuya'))
+const tuyaQr = computed(() => {
+  const t = tuya.value?.meta?.qrToken
+  return typeof t === 'string' && !tuya.value?.meta?.authorized ? renderSVG(`tuyaSmart--qrLogin?token=${t}`, { border: 2 }) : ''
+})
+let tuyaPoll: ReturnType<typeof setInterval> | undefined
+function stopTuyaPoll() {
+  if (tuyaPoll) clearInterval(tuyaPoll)
+  tuyaPoll = undefined
+}
+function startTuyaPoll() {
+  stopTuyaPoll()
+  const until = Date.now() + 5 * 60_000
+  tuyaPoll = setInterval(async () => {
+    if (Date.now() > until) {
+      stopTuyaPoll()
+      results.tuya = { ok: false, text: m.value.settings.tuyaExpired }
+      return
+    }
+    try {
+      const r: any = await api('/api/tuya/login', { method: 'POST' })
+      if (r?.expired) {
+        stopTuyaPoll()
+        results.tuya = { ok: false, text: m.value.settings.tuyaExpired }
+      } else if (r?.done) {
+        stopTuyaPoll()
+        results.tuya = r.error ? { ok: false, text: r.error } : { ok: true, text: m.value.settings.connected }
+        haptic(r.error ? 'error' : 'success')
+        await load()
+      }
+    } catch {
+      // A missed poll is tried again on the next tick
+    }
+  }, 3000)
+}
+onBeforeUnmount(stopTuyaPoll)
+// A QR code still waiting when the page opens (or after a reload) is polled too
+watch(tuyaQr, (qr) => {
+  if (qr && !tuyaPoll && isOwner.value) startTuyaPoll()
+})
+
 const forms = reactive<Record<string, Record<string, string>>>({ tibber: {}, solaredge: {}, ecoflow_official: {}, zeekr: {}, tibber_app: {}, hue: {}, nest: {}, sonos: {}, abrp: {}, midea: {}, tuya: {} })
 const results = reactive<Record<string, { ok: boolean; text: string } | undefined>>({})
 const busy = ref('')
@@ -680,6 +732,10 @@ async function save(provider: string) {
         }
     forms[provider] = {}
     await load()
+    if (provider === 'tuya' && r.ok && r.meta?.qrToken && !r.meta.authorized) {
+      results.tuya = { ok: true, text: m.value.settings.tuyaScan }
+      startTuyaPoll()
+    }
   } catch (e: any) {
     results[provider] = { ok: false, text: serverText(e?.data?.statusMessage) || e?.message || m.value.common.failed }
   } finally {
@@ -1200,4 +1256,6 @@ function onVisible() {
 .groups { display: flex; flex-direction: column; gap: 28px; max-width: 640px; }
 .group > .section-title:first-child { margin-top: 0; }
 .group > :last-child { margin-bottom: 0; }
+.tuya-qr .qr { width: 200px; max-width: 100%; margin-top: 8px; background: #fff; border-radius: 12px; padding: 6px; }
+.tuya-qr .qr :deep(svg) { display: block; width: 100%; height: auto; }
 </style>

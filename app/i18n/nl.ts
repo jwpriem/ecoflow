@@ -683,6 +683,9 @@ export const nl: Messages = {
     sonosFirst: 'Koppel eerst Sonos en log daar in; daarna stel je hier de deurbel en wekmuziek in.',
     aircoFirst: 'Koppel eerst je Midea SmartHome-account.',
     tuyaSensor: (name: string) => `Verbonden met ${name}.`,
+    tuyaScan: 'Scan deze QR-code met de scanfunctie in de Smart Life-app en bevestig het inloggen.',
+    tuyaExpired: 'De QR-code is verlopen. Sla opnieuw op voor een nieuwe.',
+    tuyaNotSignedIn: 'Nog niet ingelogd: sla je User Code op om een QR-code te krijgen.',
     aircoFound: (n: number) => `Ingelogd, ${n === 1 ? '1 airco' : `${n} airco’s`} gevonden.`,
     aircoBelow: 'Bedienen doe je bij',
     airco: {
@@ -875,7 +878,7 @@ export const nl: Messages = {
       },
       tuya: {
         title: 'Tuya (binnentemperatuur)',
-        help: 'Leest een temperatuursensor van Tuya of Smart Life rechtstreeks uit de Tuya-cloud en toont de binnentemperatuur naast het weer op Home. Maak een gratis cloud-project op platform.tuya.com (data center Central Europe), koppel je Smart Life- of Tuya-app onder Devices > Link App Account en plak hier de Access ID en het Access Secret van het project en het device-ID van de sensor. De gratis proefperiode van de API moet je elk halfjaar (gratis) verlengen bij Tuya.',
+        help: 'Leest een temperatuursensor van Tuya of Smart Life uit de Tuya-cloud en toont de binnentemperatuur naast het weer op Home. Vul de User Code uit de Smart Life-app in (Ik > Instellingen > Account en beveiliging > User Code), sla op en scan de QR-code die verschijnt met de Smart Life-app. Een Tuya-ontwikkelaarsaccount is niet nodig. Onofficieel: WattsWise logt in zoals Home Assistant dat doet en dat kan ophouden met werken als Tuya het verandert.',
       },
       abrp: {
         title: 'A Better Routeplanner',
@@ -903,9 +906,7 @@ export const nl: Messages = {
       email: 'E-mail',
       vinIv: 'VIN IV',
       apiKey: 'API-sleutel',
-      accessId: 'Access ID',
-      accessSecret: 'Access Secret',
-      deviceId: 'Device-ID',
+      userCode: 'User Code',
     },
     battery: 'Batterij',
     name: 'Naam',

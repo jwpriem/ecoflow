@@ -14,7 +14,7 @@ const PROVIDERS: Provider[] = ['tibber', 'solaredge', 'ecoflow_official', 'zeekr
 
 /** Never returns secrets, only whether they are set and the non-secret settings. Experimental providers only for an experimental household. */
 export default defineEventHandler(async (event) => {
-  const { site, experimental } = await requireSite(event)
+  const { site, experimental, role } = await requireSite(event)
   const rows = await useDb().select().from(integrations).where(eq(integrations.siteId, site.id))
   return visibleProviders(PROVIDERS, experimental).map((provider) => {
     const r = rows.find((x) => x.provider === provider)
@@ -24,7 +24,8 @@ export default defineEventHandler(async (event) => {
       status: r?.status ?? null,
       lastOkAt: r?.lastOkAt ?? null,
       lastError: r?.lastError ?? null,
-      meta: r?.meta ?? {},
+      // The Tuya QR token signs an account in: only the owner, who scans it, gets it
+      meta: provider === 'tuya' && role !== 'owner' ? withoutQr(r?.meta) : (r?.meta ?? {}),
       // The demo household has no live connections, but must not look broken
       ...(provider === 'tibber' ? { pulse: site.isDemo ? demoPulseStatus() : pulseStatus(site.id) } : {}),
       ...(provider === 'ecoflow_official' ? { mqtt: site.isDemo ? { connected: true } : ecoflowMqttStatus(site.id) } : {}),
@@ -44,3 +45,8 @@ export default defineEventHandler(async (event) => {
     }
   })
 })
+
+function withoutQr(meta: Record<string, unknown> | undefined) {
+  const { qrToken: _q, ...rest } = meta ?? {}
+  return rest
+}

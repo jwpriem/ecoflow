@@ -687,6 +687,9 @@ export const en = {
     sonosFirst: 'Connect Sonos and sign in first; then you set up the doorbell and morning music here.',
     aircoFirst: 'Connect your Midea SmartHome account first.',
     tuyaSensor: (name: string) => `Connected to ${name}.`,
+    tuyaScan: 'Scan this QR code with the scan option in the Smart Life app and confirm the sign-in.',
+    tuyaExpired: 'The QR code has expired. Save again for a new one.',
+    tuyaNotSignedIn: 'Not signed in yet: save your User Code to get a QR code.',
     aircoFound: (n: number) => `Signed in, ${n === 1 ? '1 air conditioner' : `${n} air conditioners`} found.`,
     aircoBelow: 'Control it in',
     airco: {
@@ -879,7 +882,7 @@ export const en = {
       },
       tuya: {
         title: 'Tuya (indoor temperature)',
-        help: 'Reads a Tuya or Smart Life temperature sensor straight from Tuya’s cloud and shows the indoor temperature next to the weather on Home. Create a free cloud project on platform.tuya.com (data center Central Europe), link your Smart Life or Tuya app under Devices > Link App Account, and paste the project’s Access ID and Access Secret and the sensor’s device ID here. Tuya’s free trial of the API has to be renewed every six months (free).',
+        help: 'Reads a Tuya or Smart Life temperature sensor from Tuya’s cloud and shows the indoor temperature next to the weather on Home. Type the User Code from the Smart Life app (Me > Settings > Account and Security > User Code), save, and scan the QR code that appears with the Smart Life app. No Tuya developer account needed. Unofficial: WattsWise signs in the way Home Assistant does, and it can stop working when Tuya changes that.',
       },
       abrp: {
         title: 'A Better Routeplanner',
@@ -907,9 +910,7 @@ export const en = {
       email: 'Email',
       vinIv: 'VIN IV',
       apiKey: 'API key',
-      accessId: 'Access ID',
-      accessSecret: 'Access Secret',
-      deviceId: 'Device ID',
+      userCode: 'User Code',
     } as Record<string, string>,
     battery: 'Battery',
     name: 'Name',
