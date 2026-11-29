@@ -14,6 +14,7 @@
       </div>
 
       <template v-if="t.state">
+        <DryerProgress v-if="dryerBusy(t)" :dryer="t" class="progress" />
         <!-- Only what the dryer allows right now; the dryer says no to the rest anyway -->
         <div v-if="canControl(t)" class="actions">
           <button v-if="allowed(t, 'start')" type="button" class="primary" :disabled="busy === t.id" @click="act(t, 'start')">
@@ -181,6 +182,7 @@ onMounted(() => load())
 .icon { width: 40px; height: 40px; flex: none; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; background: var(--surface-3); color: var(--muted); }
 .icon svg { width: 24px; height: 24px; }
 .icon.on { background: color-mix(in srgb, var(--cta) 18%, transparent); color: var(--cta); }
+.progress { margin: 0 0 8px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }
 .actions button { display: inline-flex; align-items: center; gap: 6px; }
 .actions button svg { width: 16px; height: 16px; }

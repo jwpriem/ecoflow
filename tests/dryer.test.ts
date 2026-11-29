@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { actionAllowed, averagePrice, cheapestStart, cycleKwh, DEFAULT_RUN_MIN, type DryerMemory, type DryerState, dryerStep, estimateMinutes, isDrying, parseDryer } from '../server/lib/dryer'
+import { actionAllowed, averagePrice, dryerProgress, cheapestStart, cycleKwh, DEFAULT_RUN_MIN, type DryerMemory, type DryerState, dryerStep, estimateMinutes, isDrying, parseDryer } from '../server/lib/dryer'
 import { dryerDoneMessage, dryerWaterboxMessage } from '../server/lib/notifications'
 import { connectLifeAppliances, ConnectLifeError, connectLifeLogin, parseAppliance, pyJson, signGateway, signingString } from '../server/providers/connectlife'
 import { resetProviders } from '../server/providers/http'
@@ -127,6 +127,10 @@ describe('dryer status', () => {
       filterDirty: false,
       errorCode: 0,
       totalMin: null,
+      elapsedMin: null,
+      target: null,
+      dryLevel: null,
+      childLock: null,
       kwh: 0.4,
       access: 'control',
     })
@@ -370,5 +374,15 @@ describe('planned start in the job', () => {
     } finally {
       stopDryer(site.id)
     }
+  })
+})
+
+describe('dryer progress', () => {
+  it('reads goal, dryness level and child lock, and how far the program is', () => {
+    const s = parseDryer(props({ dry_time: '1', Dry_Level: '1', Child_lock: '0', Selected_program_total_running_time_in_minutes: '45', Selected_program_remaining_time_in_minutes: '75' }))!
+    expect(s).toMatchObject({ target: 'wardrobe', dryLevel: 'low', childLock: false, elapsedMin: 45, remainingMin: 75 })
+    expect(dryerProgress(s)).toBeCloseTo(0.375)
+    expect(dryerProgress({ remainingMin: 30, totalMin: 120, elapsedMin: null })).toBeCloseTo(0.75)
+    expect(dryerProgress({ remainingMin: null, totalMin: 120, elapsedMin: 10 })).toBeNull()
   })
 })

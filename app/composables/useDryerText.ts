@@ -5,6 +5,10 @@ export interface DryerState {
   program: string | null
   remainingMin: number | null
   totalMin: number | null
+  elapsedMin: number | null
+  target: 'wardrobe' | 'ironing' | 'extraDry' | null
+  dryLevel: 'low' | 'medium' | 'high' | null
+  childLock: boolean | null
   doorOpen: boolean | null
   waterboxFull: boolean
   filterDirty: boolean
@@ -17,6 +21,19 @@ export interface DryerPlan { startAt: string; readyBy: string; minutes: number; 
 export interface Dryer { id: string; name: string; online: boolean; state: DryerState | null; readAt: string | null; lastCycle: DryerCycle | null; plan?: DryerPlan | null }
 
 export const dryerOn = (t: Dryer) => t.state?.status === 'running' || t.state?.status === 'paused'
+
+/** Worth a progress bar: drying, paused, waiting for a delayed start, or in anti-crease */
+export const dryerBusy = (t: Dryer) => dryerOn(t) || t.state?.phase === 'antiCrease' || t.state?.phase === 'delayed'
+
+/** How far the program is, 0-1, as the server's dryerProgress works it out; null when the dryer doesn't say */
+export function dryerProgress(s: DryerState): number | null {
+  if (s.phase === 'antiCrease' || s.phase === 'finished') return 1
+  const left = s.remainingMin
+  if (left == null) return null
+  const whole = s.elapsedMin != null ? s.elapsedMin + left : s.totalMin
+  if (!whole || whole <= 0) return null
+  return Math.min(1, Math.max(0, 1 - left / whole))
+}
 
 /** What a dryer is doing in one line: "Cotton · 1 h 20 min left", "Done", "Starts at 03:15", the last run */
 export function useDryerText() {

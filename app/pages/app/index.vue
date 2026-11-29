@@ -163,9 +163,11 @@
         <div v-for="t in dryers" :key="t.id" class="house-row">
           <NuxtLink to="/settings/appliances" class="hr-main">
             <span class="hr-icon" :class="{ on: dryerOn(t) }" aria-hidden="true"><AppIcon name="dryer" /></span>
-            <span class="hr-text">
+            <span class="hr-text" :class="{ wide: dryerBusy(t) && t.state }">
               <span class="hr-title">{{ t.name }}</span>
-              <span class="hr-detail" :class="{ error: !!dryerWarn(t) }" role="status">{{ dryerText(t) }}</span>
+              <!-- Running: the progress like the ConnectLife app; otherwise one line -->
+              <DryerProgress v-if="dryerBusy(t) && t.state" :dryer="t" class="hr-progress" role="status" />
+              <span v-else class="hr-detail" :class="{ error: !!dryerWarn(t) }" role="status">{{ dryerText(t) }}</span>
             </span>
           </NuxtLink>
         </div>
@@ -347,7 +349,7 @@ const dryerWarn = dryerTexts.warn
 const dryerText = (t: Dryer) => dryerTexts.text(t, new Date(d.value?.now ?? Date.now()))
 let dryersAt = 0
 async function loadDryers() {
-  if (!d.value?.around?.dryer || Date.now() - dryersAt < 60_000) return
+  if (!d.value?.around?.dryer || Date.now() - dryersAt < 55_000) return
   dryersAt = Date.now()
   try {
     dryers.value = (await api<{ dryers: Dryer[] }>('/api/dryer')).dryers
@@ -568,6 +570,8 @@ onBeforeUnmount(() => {
 .hr-icon { display: grid; place-items: center; background: var(--fill); color: var(--text-2); }
 .hr-icon svg { width: 18px; height: 18px; }
 .hr-text { display: flex; flex-direction: column; min-width: 0; }
+.hr-text.wide { flex: 1; }
+.hr-progress { margin-top: 4px; }
 .hr-title { font-weight: 600; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hr-detail { margin-top: 2px; font-size: 14px; color: var(--text-2); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hr-detail.error { color: var(--dear); }
