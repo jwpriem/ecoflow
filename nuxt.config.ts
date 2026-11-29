@@ -73,7 +73,7 @@ export default defineNuxtConfig({
     compressPublicAssets: true,
     experimental: { tasks: true, websocket: false },
     scheduledTasks: {
-      '* * * * *': ['collect', 'vehiclesLive', 'morning'],
+      '* * * * *': ['collect', 'vehiclesLive', 'morning', 'dryer'],
       '*/5 * * * *': ['vehicles', 'demo', 'airco'],
       '*/15 * * * *': ['ledger', 'strategy'],
       '5 * * * *': ['prices'],

@@ -1,0 +1,156 @@
+/**
+ * A tumble dryer on ConnectLife (Hisense, Gorenje, ASKO): its status read from the property list, and a drying
+ * run followed from one reading to the next. Pure, so it can be tested without the cloud. The property names and
+ * values come from the dryer mapping of the ConnectLife integration for Home Assistant (mappings/030.yaml),
+ * verified there on the Hisense DH3S802BW3 and used by the DH5S102BW.
+ */
+
+/** Device type codes of tumble dryers */
+export const DRYER_TYPES = ['004', '030', '032']
+
+export type DryerStatus = 'off' | 'standby' | 'running' | 'paused'
+export type DryerPhase = 'idle' | 'delayed' | 'drying' | 'antiCrease' | 'finished'
+/** ApplicationPermissions: what the app may do. `start` only when remote start was switched on at the dryer. */
+export type DryerAccess = 'none' | 'monitor' | 'control' | 'start'
+
+export interface DryerState {
+  status: DryerStatus
+  phase: DryerPhase | null
+  /** Program key, e.g. cotton; null when unknown */
+  program: string | null
+  remainingMin: number | null
+  doorOpen: boolean | null
+  waterboxFull: boolean
+  filterDirty: boolean
+  /** 0 when there is none */
+  errorCode: number
+  /** The dryer's electricity counter (kWh); see `cycleKwh` */
+  kwh: number | null
+  access: DryerAccess
+}
+
+const STATUS: Record<string, DryerStatus> = { '0': 'off', '1': 'standby', '2': 'running', '3': 'paused' }
+const PHASE: Record<string, DryerPhase> = { '0': 'idle', '1': 'delayed', '2': 'drying', '3': 'drying', '4': 'antiCrease', '5': 'finished' }
+const ACCESS: Record<string, DryerAccess> = { '0': 'none', '1': 'monitor', '2': 'control', '3': 'start' }
+export const DRYER_PROGRAMS: Record<string, string> = {
+  '1': 'auto',
+  '2': 'allergyCare',
+  '3': 'refresh',
+  '4': 'sportswear',
+  '5': 'towels',
+  '7': 'time',
+  '8': 'cotton',
+  '9': 'babyCare',
+  '10': 'synthetic',
+  '11': 'wool',
+  '12': 'delicates',
+  '13': 'quick30',
+  '17': 'shirts',
+  '18': 'bedding',
+  '19': 'down',
+  '28': 'eco',
+}
+
+const int = (v: string | undefined): number | null => {
+  if (v == null || v === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
+}
+
+/** The dryer's status from its property list (every value a string); null when it has no machine status */
+export function parseDryer(p: Record<string, string>): DryerState | null {
+  const status = STATUS[p.machine_status ?? '']
+  if (!status) return null
+  const remaining = int(p.Selected_program_remaining_time_in_minutes) ?? int(p.Remaining_time_of_selected_program)
+  // The counter comes in two parts (whole kWh and hundredths) on some dryers, as one value on others
+  const whole = int(p.Electricit_consumption_int)
+  const kwh = whole != null ? whole + (int(p.Electricit_consumption_decimal) ?? 0) / 100 : int(p.Electricit_consumption)
+  const door = p.Door_status
+  return {
+    status,
+    phase: PHASE[p.Current_program_phase ?? ''] ?? null,
+    program: DRYER_PROGRAMS[p.Selected_program_ID ?? ''] ?? null,
+    remainingMin: remaining != null && remaining >= 0 ? remaining : null,
+    doorOpen: door === '1' ? true : door === '2' ? false : null,
+    waterboxFull: p.Waterbox_Full === '1' || p.Waterbox_Full === '2',
+    filterDirty: p.Clean_Filter === '1' || p.Clean_Filter === '2',
+    errorCode: int(p.error_code) ?? 0,
+    kwh,
+    access: ACCESS[p.ApplicationPermissions ?? ''] ?? 'monitor',
+  }
+}
+
+/** Drying right now: running or paused in the middle of a program. A delayed start and anti-crease don't count. */
+export function isDrying(s: DryerState): boolean {
+  return (s.status === 'running' || s.status === 'paused') && (s.phase === 'drying' || s.phase === null)
+}
+
+/** A run in progress, kept between readings */
+export interface DryerRun {
+  startedAt: string
+  program: string | null
+  /** The lowest counter reading during the run */
+  kwhMin: number | null
+}
+
+/** What the job keeps per dryer between readings */
+export interface DryerMemory {
+  run: DryerRun | null
+  waterboxFull: boolean
+}
+
+export interface DryerCycle {
+  startedAt: Date
+  endedAt: Date
+  program: string | null
+  kwh: number | null
+  /** The program ran to its end; false when it was stopped halfway */
+  completed: boolean
+}
+
+export type DryerEvent = { kind: 'finished'; cycle: DryerCycle } | { kind: 'waterbox' }
+
+/** A run this long without an end is a reading we missed: it is dropped instead of booked */
+export const MAX_RUN_MS = 8 * 3_600_000
+
+/**
+ * The energy of a run. Whether the dryer's counter is per program or runs up over its lifetime differs per
+ * model, so the run keeps the lowest reading: a per-program counter starts from 0, a lifetime counter from where
+ * it stood. Either way the end minus that is the run's energy.
+ */
+export function cycleKwh(run: DryerRun, end: number | null): number | null {
+  if (end == null) return null
+  const kwh = run.kwhMin != null && run.kwhMin <= end ? end - run.kwhMin : end
+  // Rounded to the counter's hundredths; a heat pump dryer uses 1-3 kWh, anything above 10 is a misread
+  const out = Math.round(kwh * 100) / 100
+  return out >= 0 && out <= 10 ? out : null
+}
+
+/**
+ * One reading against what came before: the memory to keep and what happened. A dryer that stops drying ends its
+ * run (finished, also when it goes to anti-crease or is stopped by hand); a water container that just filled up
+ * is worth telling. No reading (offline) changes nothing.
+ */
+export function dryerStep(prev: DryerMemory | undefined, state: DryerState | null, now: Date): { memory: DryerMemory; events: DryerEvent[] } {
+  const memory: DryerMemory = { run: prev?.run ?? null, waterboxFull: prev?.waterboxFull ?? false }
+  const events: DryerEvent[] = []
+  if (!state) return { memory, events }
+  if (memory.run && now.getTime() - Date.parse(memory.run.startedAt) > MAX_RUN_MS) memory.run = null
+
+  if (isDrying(state)) {
+    if (!memory.run) memory.run = { startedAt: now.toISOString(), program: state.program, kwhMin: state.kwh }
+    else {
+      const min = memory.run.kwhMin
+      memory.run = { ...memory.run, program: memory.run.program ?? state.program, kwhMin: state.kwh == null ? min : min == null ? state.kwh : Math.min(min, state.kwh) }
+    }
+  } else if (memory.run) {
+    const run = memory.run
+    memory.run = null
+    const completed = state.phase === 'antiCrease' || state.phase === 'finished' || state.remainingMin === 0
+    events.push({ kind: 'finished', cycle: { startedAt: new Date(run.startedAt), endedAt: now, program: run.program, kwh: cycleKwh(run, state.kwh), completed } })
+  }
+
+  if (state.waterboxFull && !memory.waterboxFull) events.push({ kind: 'waterbox' })
+  memory.waterboxFull = state.waterboxFull
+  return { memory, events }
+}

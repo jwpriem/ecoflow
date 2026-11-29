@@ -117,6 +117,12 @@
       <path d="M12 3v8" />
       <path d="M7.05 6.05a7 7 0 1 0 9.9 0" />
     </template>
+    <template v-else-if="name === 'dryer'">
+      <rect x="4" y="2.5" width="16" height="19" rx="3" />
+      <path d="M4 7h16M7.5 4.8h.01M10.5 4.8h.01" />
+      <circle cx="12" cy="14" r="4.5" />
+      <path d="M10 13.2c.7-.8 1.3.8 2 0s1.3.8 2 0" />
+    </template>
     <template v-else-if="name === 'snowflake'">
       <path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7" />
       <path d="m9.5 3.5 2.5 2 2.5-2M9.5 20.5l2.5-2 2.5 2M4 10.5l3-.5-1-3M20 13.5l-3 .5 1 3M4 13.5l3 .5-1 3M20 10.5l-3-.5 1-3" />

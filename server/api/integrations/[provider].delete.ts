@@ -8,6 +8,7 @@ import { assertExperimental } from '../../services/experimental'
 import { stopZeekr } from '../../services/zeekr'
 import { stopMidea } from '../../services/midea'
 import { stopTuya } from '../../services/tuya'
+import { stopDryer } from '../../services/dryer'
 
 export default defineEventHandler(async (event) => {
   const { site, experimental } = await requireOwner(event)
@@ -21,6 +22,7 @@ export default defineEventHandler(async (event) => {
   if (provider === 'tibber_app') forgetTibberApp()
   if (provider === 'midea') stopMidea(site.id)
   if (provider === 'tuya') stopTuya(site.id)
+  if (provider === 'connectlife') stopDryer(site.id)
   if (provider === 'zeekr') {
     stopZeekr(site.id)
     await db.delete(vehicles).where(eq(vehicles.siteId, site.id))
