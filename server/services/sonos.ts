@@ -27,6 +27,8 @@ import {
   type MorningSettings,
   morningDue,
   morningSettings,
+  type MusicState,
+  musicGroups,
 } from '../lib/sonos'
 import {
   type SonosAuth,
@@ -40,7 +42,10 @@ import {
   sonosPlaylists,
   SonosError,
   sonosExchangeCode,
+  sonosGroupsOf,
   sonosHouseholds,
+  sonosNowPlaying,
+  sonosPlayback,
   sonosPlayersOf,
   sonosRefresh,
   sonosTokenNeedsRefresh,
@@ -447,6 +452,47 @@ export async function playNow(db: Db, site: Site, key: string, body: { source?: 
     if (cur) await updateIntegration(db, cur.row.id, { meta: { ...cur.meta, morning: { ...morningSettings(cur.meta), players: moved } } }, key)
   }
   return { outcome: 'played', source: found.source, volume }
+}
+
+export interface MusicNow {
+  state: MusicState
+  /** Track · artist, or the station or playlist, of the group that plays or is paused */
+  title: string | null
+}
+
+/** The morning speakers' groups now; every group of the household when no speakers are picked */
+async function ourGroups(auth: SonosAuth, s: MorningSettings) {
+  const householdId = s.householdId ?? (await sonosHouseholds(auth))[0]
+  if (!householdId) return []
+  return musicGroups(await sonosGroupsOf(auth, householdId), s.players.map((p) => p.id))
+}
+
+/** Is something playing on the morning speakers, for Home's music line with its pause button */
+export function musicNow(db: Db, site: Site, key: string): Promise<MusicNow> {
+  return withSonos(db, site, key, async (auth, sonos) => {
+    const [top] = await ourGroups(auth, morningSettings(sonos.meta))
+    if (!top || top.state === 'idle') return { state: 'idle', title: null }
+    // The title is a nicety: without it the button still works
+    const title = await sonosNowPlaying(auth, top.id).catch(() => null)
+    return { state: top.state, title }
+  })
+}
+
+/**
+ * Pause every group on the morning speakers that plays, or carry on with the ones that are paused. A group that can't
+ * (TV on the soundbar, nothing loaded) makes Sonos answer an error, which the app shows.
+ */
+export function musicPlayback(db: Db, site: Site, key: string, action: unknown): Promise<MusicNow> {
+  if (action !== 'pause' && action !== 'play') throw createError({ statusCode: 400, statusMessage: 'Unknown action' })
+  return withSonos(db, site, key, async (auth, sonos): Promise<MusicNow> => {
+    const groups = await ourGroups(auth, morningSettings(sonos.meta))
+    const from: MusicState = action === 'pause' ? 'playing' : 'paused'
+    const todo = groups.filter((g) => g.state === from)
+    // Nothing to do: say what it is now, so Home catches up
+    if (!todo.length) return { state: groups[0]?.state ?? 'idle', title: null }
+    await Promise.all(todo.map((g) => sonosPlayback(auth, g.id, action)))
+    return { state: action === 'pause' ? 'paused' : 'playing', title: null }
+  }).catch(sonosHttpError)
 }
 
 /** Sonos errors as HTTP answers the app can show */

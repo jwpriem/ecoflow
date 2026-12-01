@@ -171,17 +171,20 @@
             </span>
           </NuxtLink>
         </div>
-        <!-- Music now: a sheet to pick the music and volume, starting from the morning music's -->
+        <!-- Music now: a sheet to pick the music and volume, starting from the morning music's. While something plays on
+             those speakers the round button pauses it, and while it is paused the button carries on with it. -->
         <div v-if="music" class="house-row">
           <button type="button" class="hr-main hr-button" @click="musicOpen = true">
-            <span class="hr-icon" :class="{ on: musicStarted }" aria-hidden="true"><AppIcon name="speaker" /></span>
+            <span class="hr-icon" :class="{ on: musicPlaying }" aria-hidden="true"><AppIcon name="speaker" /></span>
             <span class="hr-text">
               <span class="hr-title">{{ m.home.music.row }}</span>
-              <span class="hr-detail" role="status">{{ musicText }}</span>
+              <span class="hr-detail" :class="{ error: !!musicError }" role="status">{{ musicError || musicText }}</span>
             </span>
           </button>
-          <button type="button" class="hr-power" :class="{ on: musicStarted }" :aria-label="m.home.music.title" @click="musicOpen = true">
-            <AppIcon name="play" />
+          <button
+            type="button" class="hr-power" :class="{ on: musicPlaying }" :aria-label="musicButtonLabel" :disabled="musicBusy" @click="musicButton"
+          >
+            <AppIcon :name="musicPlaying ? 'pause' : 'play'" />
           </button>
         </div>
         <div v-if="d.around?.security" class="house-row">
@@ -227,7 +230,7 @@ const error = ref<any>(null)
 const loading = ref(false)
 const sky = useState<'day' | 'night'>('sky', () => 'day')
 const { view, animate } = useFlowView()
-const { m } = useLocale()
+const { m, serverText } = useLocale()
 const { carStatus } = useCarStatus()
 const { loadMe } = useAuth()
 const viewOptions = computed(() => [
@@ -255,6 +258,7 @@ async function load() {
     loadLights()
     loadAircos()
     loadDryers()
+    loadMusicNow()
   } catch (e) {
     error.value = e
   } finally {
@@ -362,16 +366,65 @@ async function loadDryers() {
 interface HomeMusic { speakers: string[]; source: { kind: 'favorite' | 'playlist'; id: string; name: string } | null; volume: number }
 const music = computed<HomeMusic | null>(() => d.value?.around?.music ?? null)
 const musicOpen = ref(false)
-// What was started last from here, until Home is left: Sonos itself isn't asked what is playing
-const musicStarted = ref<string | null>(null)
+// What plays on those speakers now, asked of Sonos with each refresh of Home; null until it answered
+const musicNow = ref<{ state: 'playing' | 'paused' | 'idle'; title: string | null } | null>(null)
+const musicBusy = ref(false)
+const musicError = ref('')
+// After a tap, Sonos may still report the old state for a moment: a refresh right after doesn't undo the button
+let musicTappedAt = 0
+const musicPlaying = computed(() => musicNow.value?.state === 'playing')
 const musicText = computed(() => {
-  if (musicStarted.value) return m.value.home.music.playing(musicStarted.value)
+  const now = musicNow.value
+  const t = m.value.home.music
+  if (now?.state === 'playing') return now.title ? t.nowPlaying(now.title) : t.playingNow
+  if (now?.state === 'paused') return now.title ? t.pausedTitle(now.title) : t.paused
   const v = music.value
-  if (!v?.speakers.length) return m.value.home.music.noSpeakers
+  if (!v?.speakers.length) return t.noSpeakers
   return v.source ? `${v.source.name} · ${v.speakers.join(' + ')}` : v.speakers.join(' + ')
 })
+const musicButtonLabel = computed(() => {
+  const s = musicNow.value?.state
+  return s === 'playing' ? m.value.home.music.pause : s === 'paused' ? m.value.home.music.resume : m.value.home.music.title
+})
+
+async function loadMusicNow() {
+  if (!music.value || musicBusy.value) return
+  const asked = Date.now()
+  try {
+    const r = await api<{ state: 'playing' | 'paused' | 'idle'; title: string | null }>('/api/sonos/now')
+    if (asked < musicTappedAt + 5000) return
+    // Keep the title we had when Sonos gives none (between tracks)
+    musicNow.value = { ...r, title: r.title ?? (r.state !== 'idle' ? musicNow.value?.title ?? null : null) }
+  } catch {
+    // The line falls back to the morning music; Settings › Sonos says what is wrong
+  }
+}
+
+/** Playing: pause it. Paused: carry on. Nothing loaded: pick something in the sheet. */
+async function musicButton() {
+  const s = musicNow.value?.state
+  if (s !== 'playing' && s !== 'paused') {
+    musicOpen.value = true
+    return
+  }
+  musicBusy.value = true
+  musicError.value = ''
+  try {
+    const r = await api<{ state: 'playing' | 'paused' | 'idle' }>('/api/sonos/playback', { method: 'POST', body: { action: s === 'playing' ? 'pause' : 'play' } })
+    musicTappedAt = Date.now()
+    musicNow.value = { state: r.state, title: r.state === 'idle' ? null : musicNow.value?.title ?? null }
+    haptic('success')
+  } catch (e: any) {
+    musicError.value = serverText(e?.data?.statusMessage) || m.value.home.music.controlFailed
+    haptic('error')
+    setTimeout(() => (musicError.value = ''), 6000)
+  } finally {
+    musicBusy.value = false
+  }
+}
 function afterMusic(r: { source: { name: string } }) {
-  musicStarted.value = r.source.name
+  musicTappedAt = Date.now()
+  musicNow.value = { state: 'playing', title: r.source.name }
 }
 
 // The last ring at the door, kept by the server from Nest's events

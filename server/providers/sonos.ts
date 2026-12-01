@@ -191,3 +191,38 @@ export function sonosLoadMusic(auth: SonosAuth, groupId: string, kind: 'favorite
   }
   return call('POST', `/groups/${encodeURIComponent(groupId)}/${kind === 'favorite' ? 'favorites' : 'playlists'}`, auth, body)
 }
+
+/** What a group is doing, as Sonos lists it in the household's groups */
+export type SonosPlaybackState = 'PLAYBACK_STATE_IDLE' | 'PLAYBACK_STATE_BUFFERING' | 'PLAYBACK_STATE_PAUSED' | 'PLAYBACK_STATE_PLAYING'
+
+export interface SonosGroupRaw {
+  id: string
+  name?: string
+  coordinatorId?: string
+  playbackState?: SonosPlaybackState | string
+  playerIds?: string[]
+}
+
+/** The household's groups right now, each with its players and whether it plays */
+export async function sonosGroupsOf(auth: SonosAuth, householdId: string): Promise<SonosGroupRaw[]> {
+  const r = await call<{ groups?: SonosGroupRaw[] }>('GET', `/households/${encodeURIComponent(householdId)}/groups`, auth)
+  return (r.groups ?? []).filter((g) => g?.id)
+}
+
+/** The track (and artist) or station a group plays, for Home's line; null when Sonos says nothing useful */
+export async function sonosNowPlaying(auth: SonosAuth, groupId: string): Promise<string | null> {
+  const r = await call<{ container?: { name?: string }; currentItem?: { track?: { name?: string; artist?: { name?: string } } }; streamInfo?: string }>(
+    'GET',
+    `/groups/${encodeURIComponent(groupId)}/playbackMetadata`,
+    auth,
+  )
+  const track = String(r.currentItem?.track?.name ?? '').trim()
+  const artist = String(r.currentItem?.track?.artist?.name ?? '').trim()
+  if (track) return artist ? `${track} · ${artist}` : track
+  return String(r.container?.name ?? '').trim() || null
+}
+
+/** Pause or carry on with what the group has loaded */
+export function sonosPlayback(auth: SonosAuth, groupId: string, action: 'play' | 'pause') {
+  return call('POST', `/groups/${encodeURIComponent(groupId)}/playback/${action}`, auth, {})
+}
