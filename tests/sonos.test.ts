@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { existsSync } from 'node:fs'
-import { customSoundId, DEFAULT_DOORBELL, DEFAULT_MORNING, localClock, MORNING_MAX_ATTEMPTS, MORNING_WINDOW_MIN, morningDue, morningSettings, DOORBELL_SOUNDS, doorbellSettings, findSpeaker, isDoorbellSound, isPlayerId, seasonOn, sniffAudio, SOUND_FILES, sonosSpeakers } from '../server/lib/sonos'
+import { customSoundId, DEFAULT_DOORBELL, DEFAULT_MORNING, localClock, MORNING_MAX_ATTEMPTS, MORNING_WINDOW_MIN, morningDue, morningSettings, musicGroups, DOORBELL_SOUNDS, doorbellSettings, findSpeaker, isDoorbellSound, isPlayerId, seasonOn, sniffAudio, SOUND_FILES, sonosSpeakers } from '../server/lib/sonos'
 import { resetProviders } from '../server/providers/http'
-import { sonosAudioClip, sonosAuthorizeUrl, sonosCreateGroup, SonosError, sonosFavorites, sonosLoadMusic, sonosPlayerVolume, sonosExchangeCode, sonosPlayersOf, sonosRefresh, sonosTokenNeedsRefresh } from '../server/providers/sonos'
+import { sonosAudioClip, sonosAuthorizeUrl, sonosCreateGroup, SonosError, sonosFavorites, sonosLoadMusic, sonosPlayerVolume, sonosGroupsOf, sonosNowPlaying, sonosPlayback, sonosExchangeCode, sonosPlayersOf, sonosRefresh, sonosTokenNeedsRefresh } from '../server/providers/sonos'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -270,5 +270,56 @@ describe('Sonos group playback', () => {
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
     expect(url).toMatch(/\/groups\/G1\/playlists$/)
     expect(JSON.parse(String(init.body))).toEqual({ playlistId: '7', action: 'REPLACE', playOnCompletion: true })
+  })
+})
+
+describe('pause and carry on from Home', () => {
+  const groups = [
+    { id: 'G_TV', playbackState: 'PLAYBACK_STATE_IDLE', playerIds: ['RINCON_TV'] },
+    { id: 'G_KITCHEN', playbackState: 'PLAYBACK_STATE_PAUSED', playerIds: ['RINCON_KITCHEN'] },
+    { id: 'G_LIVING', playbackState: 'PLAYBACK_STATE_PLAYING', playerIds: ['RINCON_BEAM', 'RINCON_MOVE'] },
+  ]
+
+  it('looks only at the groups with a morning speaker in them, playing first', () => {
+    expect(musicGroups(groups, ['RINCON_MOVE', 'RINCON_TV']).map((g) => [g.id, g.state])).toEqual([
+      ['G_LIVING', 'playing'],
+      ['G_TV', 'idle'],
+    ])
+    expect(musicGroups(groups, ['RINCON_KITCHEN']).map((g) => g.state)).toEqual(['paused'])
+    expect(musicGroups(groups, ['RINCON_GONE'])).toEqual([])
+  })
+
+  it('looks at every group when no speakers are picked, and counts buffering as playing', () => {
+    expect(musicGroups([...groups, { id: 'G_B', playbackState: 'PLAYBACK_STATE_BUFFERING', playerIds: ['X'] }], []).map((g) => g.state)).toEqual([
+      'playing',
+      'playing',
+      'paused',
+      'idle',
+    ])
+  })
+
+  it('reads the groups, what plays, and pauses a group', async () => {
+    const calls: Array<{ url: string; method: string }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        calls.push({ url, method: String(init.method) })
+        if (url.endsWith('/groups')) return new Response(JSON.stringify({ groups: [groups[2], { name: 'no id' }], players: [] }), { status: 200 })
+        if (url.endsWith('/playbackMetadata'))
+          return new Response(JSON.stringify({ container: { name: 'Ochtend' }, currentItem: { track: { name: 'Here Comes the Sun', artist: { name: 'The Beatles' } } } }), { status: 200 })
+        return new Response('{}', { status: 200 })
+      }),
+    )
+    expect((await sonosGroupsOf(auth, 'HH1')).map((g) => g.id)).toEqual(['G_LIVING'])
+    expect(await sonosNowPlaying(auth, 'G_LIVING')).toBe('Here Comes the Sun · The Beatles')
+    await sonosPlayback(auth, 'RINCON_BEAM:12', 'pause')
+    expect(calls[2]).toMatchObject({ method: 'POST', url: expect.stringMatching(/\/groups\/RINCON_BEAM%3A12\/playback\/pause$/) })
+  })
+
+  it('shows the station when there is no track', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ container: { name: 'Radio 1' } }), { status: 200 })))
+    expect(await sonosNowPlaying(auth, 'G1')).toBe('Radio 1')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })))
+    expect(await sonosNowPlaying(auth, 'G1')).toBeNull()
   })
 })

@@ -32,6 +32,8 @@ export const LIMITS = {
   // Buttons that reach out: a test push, a test doorbell, a camera stream
   testSendSite: new RateLimiter(20, 60 * MIN),
   streamSite: new RateLimiter(60, 60 * MIN),
+  // Pause and carry on with the music from Home: a tap each, so more room than a test
+  musicSite: new RateLimiter(120, 60 * MIN),
 }
 
 /** The visitor's address. App Platform puts it in do-connecting-ip; elsewhere the first X-Forwarded-For entry. */

@@ -202,3 +202,18 @@ export function morningDue(s: MorningSettings, last: MorningRun | null | undefin
   if (!today) return true
   return today.outcome === 'failed' && today.attempts < MORNING_MAX_ATTEMPTS
 }
+
+/** What Home shows on the music line: something plays, is paused, or nothing is loaded */
+export type MusicState = 'playing' | 'paused' | 'idle'
+
+/**
+ * The groups Home's music line is about: the ones with a morning speaker in them, or every group when no speakers are
+ * picked yet. Playing (or buffering) groups first, then paused ones.
+ */
+export function musicGroups<G extends { id: string; playbackState?: string; playerIds?: string[] }>(groups: G[], playerIds: string[]): Array<G & { state: MusicState }> {
+  const ours = playerIds.length ? groups.filter((g) => g.playerIds?.some((p) => playerIds.includes(p))) : groups
+  const state = (g: G): MusicState =>
+    g.playbackState === 'PLAYBACK_STATE_PLAYING' || g.playbackState === 'PLAYBACK_STATE_BUFFERING' ? 'playing' : g.playbackState === 'PLAYBACK_STATE_PAUSED' ? 'paused' : 'idle'
+  const rank: Record<MusicState, number> = { playing: 0, paused: 1, idle: 2 }
+  return ours.map((g) => ({ ...g, state: state(g) })).sort((a, b) => rank[a.state] - rank[b.state])
+}
