@@ -233,8 +233,9 @@ export async function zeekrLogin(creds: ZeekrCredentials): Promise<ZeekrSession>
   const deviceId = randomUUID()
 
   const check = await hmacCall(creds, undefined, 'POST', `${userCenterHost}${CHECKUSER_PATH}`, { email: creds.username, checkType: '1' })
-  // Zeekr's own code and message tell a wrong email apart from keys it no longer accepts (e.g. "0001 Invalid access key")
-  if (!check.success) throw new ZeekrError(`Account check failed (${zeekrRefusal(check)}): wrong email, or the keys do not match this app version`)
+  // Only a pre-check the app makes before the real login. Since 2 Dec 2026 Zeekr answers it with code 1001 for an
+  // account that signs in fine in the Zeekr app, so a refusal here no longer stops us: the login itself decides.
+  const checkRefusal = check.success ? undefined : zeekrRefusal(check)
 
   const login = await hmacCall(creds, undefined, 'POST', `${userCenterHost}${LOGIN_PATH}`, {
     code: '',
@@ -242,7 +243,10 @@ export async function zeekrLogin(creds: ZeekrCredentials): Promise<ZeekrSession>
     email: creds.username,
     password: encryptPassword(creds.password, creds.passwordPublicKey),
   })
-  if (!login.success) throw new ZeekrError(`Login failed: ${zeekrRefusal(login)}`)
+  if (!login.success) {
+    const pre = checkRefusal ? ` (account check: ${checkRefusal})` : ''
+    throw new ZeekrError(`Login failed: ${zeekrRefusal(login)}${pre}`)
+  }
   const authToken = login.data?.tokenValue
   if (!authToken) throw new ZeekrError('Login returned no token')
 
