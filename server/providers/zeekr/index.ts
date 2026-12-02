@@ -150,6 +150,8 @@ const asNum = (v: unknown): number | null => {
   return Number.isFinite(n) ? n : null
 }
 
+const HTTP_STATUS = Symbol('httpStatus')
+
 async function sendJson(url: string, method: string, headers: Record<string, string>, body?: string): Promise<Json> {
   // A hung request would hold the vehicles job (and its database connection) indefinitely
   const res = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(30_000) })
@@ -160,7 +162,17 @@ async function sendJson(url: string, method: string, headers: Record<string, str
   } catch {
     throw new ZeekrError(`Zeekr ${method} ${new URL(url).pathname}: non-JSON response (HTTP ${res.status})`)
   }
+  if (data && typeof data === 'object') Object.defineProperty(data, HTTP_STATUS, { value: res.status })
   return data
+}
+
+
+/** What Zeekr said when it refused a call: its code and message, and the HTTP status when it wasn't 200 */
+export function zeekrRefusal(res: Json): string {
+  const status = (res as { [HTTP_STATUS]?: number })[HTTP_STATUS]
+  const parts = [res.code, res.msg ?? res.message].filter((p) => p != null && p !== '').map(String)
+  if (status && status !== 200) parts.push(`HTTP ${status}`)
+  return parts.length ? parts.join(' ') : 'no reason given'
 }
 
 /** HMAC-signed call (login / user-center flow). */
@@ -221,7 +233,8 @@ export async function zeekrLogin(creds: ZeekrCredentials): Promise<ZeekrSession>
   const deviceId = randomUUID()
 
   const check = await hmacCall(creds, undefined, 'POST', `${userCenterHost}${CHECKUSER_PATH}`, { email: creds.username, checkType: '1' })
-  if (!check.success) throw new ZeekrError('Account check failed: wrong email, or the keys do not match this app version')
+  // Zeekr's own code and message tell a wrong email apart from keys it no longer accepts (e.g. "0001 Invalid access key")
+  if (!check.success) throw new ZeekrError(`Account check failed (${zeekrRefusal(check)}): wrong email, or the keys do not match this app version`)
 
   const login = await hmacCall(creds, undefined, 'POST', `${userCenterHost}${LOGIN_PATH}`, {
     code: '',
@@ -229,7 +242,7 @@ export async function zeekrLogin(creds: ZeekrCredentials): Promise<ZeekrSession>
     email: creds.username,
     password: encryptPassword(creds.password, creds.passwordPublicKey),
   })
-  if (!login.success) throw new ZeekrError(`Login failed: ${login.msg ?? login.code ?? 'wrong email or password'}`)
+  if (!login.success) throw new ZeekrError(`Login failed: ${zeekrRefusal(login)}`)
   const authToken = login.data?.tokenValue
   if (!authToken) throw new ZeekrError('Login returned no token')
 
@@ -240,7 +253,7 @@ export async function zeekrLogin(creds: ZeekrCredentials): Promise<ZeekrSession>
 
   const tsp = await hmacCall(creds, authToken, 'GET', `${userCenterHost}${TSPCODE_PATH}?tspClientId=${CLIENT_ID}`)
   const tspCode = tsp.data?.code
-  if (!tspCode) throw new ZeekrError('Could not fetch the TSP code')
+  if (!tspCode) throw new ZeekrError(`Could not fetch the TSP code: ${zeekrRefusal(tsp)}`)
   await hmacCall(creds, authToken, 'GET', `${userCenterHost}${UPDATELANG_PATH}?language=en`).catch(() => undefined)
 
   const bearerBody = {
@@ -254,7 +267,7 @@ export async function zeekrLogin(creds: ZeekrCredentials): Promise<ZeekrSession>
     loginSystem: 'Android',
   }
   const bearer = await appCall(creds, { bearerToken: '', deviceId, projectId }, 'POST', `${regionLoginServer}${BEARERLOGIN_PATH}`, bearerBody)
-  if (!bearer.success) throw new ZeekrError(`Bearer login failed: ${bearer.msg ?? bearer.code ?? 'unknown'}`)
+  if (!bearer.success) throw new ZeekrError(`Bearer login failed: ${zeekrRefusal(bearer)}`)
   const bearerToken = bearer.data?.accessToken
   if (!bearerToken) throw new ZeekrError('Bearer login returned no access token')
 
@@ -263,7 +276,7 @@ export async function zeekrLogin(creds: ZeekrCredentials): Promise<ZeekrSession>
 
 export async function zeekrVehicleList(creds: ZeekrCredentials, session: ZeekrSession): Promise<VehicleSummary[]> {
   const res = await appCall(creds, session, 'GET', `${session.regionLoginServer}${VEHLIST_PATH}?needSharedCar=true`)
-  if (!res.success) throw new ZeekrError(`Vehicle list failed: ${res.msg ?? res.code ?? 'unknown'}`)
+  if (!res.success) throw new ZeekrError(`Vehicle list failed: ${zeekrRefusal(res)}`)
   return ((res.data as Json[]) ?? []).map((v) => ({
     vin: String(v.vin),
     name: String(v.seriesName || v.vehicleName || v.modelName || v.plateNo || v.vin),
@@ -279,7 +292,7 @@ export async function zeekrVehicleList(creds: ZeekrCredentials, session: ZeekrSe
  */
 export async function zeekrVehicleReading(creds: ZeekrCredentials, session: ZeekrSession, vin: string, opts: { light?: boolean } = {}): Promise<VehicleReading> {
   const status = await appCall(creds, session, 'GET', `${session.regionLoginServer}${VEHSTATUS_PATH}?latest=false&target=new`, undefined, vin)
-  if (!status.success) throw new ZeekrError(`Vehicle status failed: ${status.msg ?? status.code ?? 'unknown'}`)
+  if (!status.success) throw new ZeekrError(`Vehicle status failed: ${zeekrRefusal(status)}`)
   const data: Json = status.data ?? {}
   const ev: Json = data.additionalVehicleStatus?.electricVehicleStatus ?? {}
   const basic: Json = data.basicVehicleStatus ?? {}
@@ -353,7 +366,7 @@ export function chargeLimitCommand(pct: number): Json {
 export async function zeekrSetChargeLimit(creds: ZeekrCredentials, session: ZeekrSession, vin: string, pct: number): Promise<void> {
   if (!isChargeLimitPct(pct)) throw new ZeekrError(`Bad charge limit ${pct}`)
   const res = await appCall(creds, session, 'POST', `${session.regionLoginServer}${CHARGECONTROL_PATH}`, chargeLimitCommand(pct), vin)
-  if (!res.success) throw new ZeekrError(`Setting the charge limit failed: ${res.msg ?? res.code ?? 'unknown'}`)
+  if (!res.success) throw new ZeekrError(`Setting the charge limit failed: ${zeekrRefusal(res)}`)
 }
 
 /**

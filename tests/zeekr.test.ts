@@ -1,6 +1,7 @@
 import { createDecipheriv, generateKeyPairSync, privateDecrypt, constants } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { appSignatureHeaders, encryptPassword, encryptVin, hmacHeaders } from '../server/providers/zeekr/sign'
+import { zeekrRefusal } from '../server/providers/zeekr'
 
 const DATE = new Date('2026-10-25T11:50:00Z')
 
@@ -72,5 +73,14 @@ describe('Zeekr field crypto', () => {
     const enc = encryptPassword('hunter2', spkiB64)
     const dec = privateDecrypt({ key: privateKey, padding: constants.RSA_PKCS1_PADDING }, Buffer.from(enc, 'base64')).toString('utf8')
     expect(dec).toBe('hunter2')
+  })
+})
+
+describe('Zeekr refusal message', () => {
+  it("names Zeekr's code and message", () => {
+    expect(zeekrRefusal({ success: false, code: '0001', msg: 'Invalid access key' })).toBe('0001 Invalid access key')
+  })
+  it('says so when Zeekr gives no reason', () => {
+    expect(zeekrRefusal({ success: false })).toBe('no reason given')
   })
 })

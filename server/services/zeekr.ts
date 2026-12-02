@@ -61,6 +61,10 @@ export const liveVehicles = (siteId: number) => live.get(siteId)
 // One logged-in session per site, reused until a call shows the token has expired.
 const sessions = new Map<number, ZeekrSession>()
 
+/** After a failed login, wait this long before the next one: a refused login every 5 minutes can get the account locked */
+const LOGIN_RETRY_MS = 15 * 60_000
+const loginFailures = new Map<number, { at: number; error: Error }>()
+
 function distanceM(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371000
   const toRad = (d: number) => (d * Math.PI) / 180
@@ -88,9 +92,18 @@ function isAtHome(reading: VehicleReading, home: HomePoint): boolean {
 async function session(siteId: number, creds: ZeekrCredentials, forceLogin = false): Promise<ZeekrSession> {
   const cached = sessions.get(siteId)
   if (cached && !forceLogin) return cached
-  const fresh = await zeekrLogin(creds)
-  sessions.set(siteId, fresh)
-  return fresh
+  const failed = loginFailures.get(siteId)
+  if (failed && Date.now() - failed.at < LOGIN_RETRY_MS) throw failed.error
+  try {
+    const fresh = await zeekrLogin(creds)
+    sessions.set(siteId, fresh)
+    loginFailures.delete(siteId)
+    return fresh
+  } catch (err) {
+    sessions.delete(siteId)
+    loginFailures.set(siteId, { at: Date.now(), error: err as Error })
+    throw err
+  }
 }
 
 async function credentials(db: Db, site: Site, key: string) {
@@ -106,8 +119,10 @@ export async function syncZeekrVehicles(db: Db, site: Site, key: string): Promis
   const integ = await credentials(db, site, key)
   if (!integ) return { count: 0 }
   try {
+    // Saving the sign-in again always tries straight away, whatever failed before
     const sess = await zeekrLogin(integ.creds)
     sessions.set(site.id, sess)
+    loginFailures.delete(site.id)
     const list = await zeekrVehicleList(integ.creds, sess)
     if (!list.length) throw new Error('No cars on this Zeekr account')
     const existing = await db.select().from(vehicles).where(eq(vehicles.siteId, site.id))
@@ -270,5 +285,6 @@ export async function setZeekrChargeLimit(db: Db, site: Site, key: string, vehic
 
 export function stopZeekr(siteId: number) {
   sessions.delete(siteId)
+  loginFailures.delete(siteId)
   live.delete(siteId)
 }
