@@ -271,6 +271,7 @@ button:disabled { opacity: 0.4; cursor: default; transform: none; }
 .segmented button:hover { background: none; color: var(--text); }
 .segmented button:active { transform: none; }
 .segmented button.active { color: var(--bg); font-weight: 600; }
+.segmented button:disabled { opacity: 0.4; cursor: not-allowed; }
 .segmented .thumb {
   position: absolute; z-index: 0; top: 2px; bottom: 2px; left: 2px; border-radius: 4px;
   background: var(--text);

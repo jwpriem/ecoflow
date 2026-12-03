@@ -251,7 +251,9 @@ export const nl: Messages = {
     idle: 'rust',
     storedCost: (e, c) => `Inhoud ingekocht voor ${e} (${c}/kWh)`,
     storedWorth: (e) => `nu ${e} waard`,
-    pricesAndPlan: 'Prijzen en plan van vandaag',
+    pricesAndPlan: 'Prijzen en plan',
+    range: { today: 'Vandaag', tomorrow: 'Morgen', both: 'Beide' },
+    tomorrowSoon: 'Prijzen van morgen komen rond 13:00.',
     openPlan: 'Open plan',
     noPrices: 'Nog geen prijzen. Voeg je Tibber-token toe in Instellingen: de kwartierprijzen van vandaag en het plan verschijnen binnen een minuut.',
     savedToday: 'Vandaag bespaard',
@@ -569,8 +571,8 @@ export const nl: Messages = {
   strip: {
     batteries: (p) => `Batterijen ${p}%`,
     chargeLevel: 'Laadniveau',
-    aria: (now, end, cheapT, cheapC) =>
-      `Batterijen op ${now}%` + (end != null ? `, over 12 uur gepland op ${end}%` : '') + (cheapT ? `. Goedkoopste stroom straks om ${cheapT}, ${cheapC} per kWh` : ''),
+    aria: (now, end, endT, cheapT, cheapC) =>
+      `Batterijen op ${now}%` + (end != null ? `, gepland op ${end}% om ${endT}` : '') + (cheapT ? `. Goedkoopste stroom straks om ${cheapT}, ${cheapC} per kWh` : ''),
   },
   chart: {
     prices: 'Prijzen per kwartier',
