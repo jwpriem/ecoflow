@@ -253,7 +253,9 @@ export const en = {
     idle: 'idle',
     storedCost: (e: string, c: string) => `Stored energy cost ${e} (${c}/kWh)`,
     storedWorth: (e: string) => `worth ${e} at the current price`,
-    pricesAndPlan: 'Today’s prices and plan',
+    pricesAndPlan: 'Prices and plan',
+    range: { today: 'Today', tomorrow: 'Tomorrow', both: 'Both' },
+    tomorrowSoon: 'Tomorrow’s prices come in around 13:00.',
     openPlan: 'Open plan',
     noPrices: 'No prices yet. Add your Tibber token in Settings: today’s 15-minute prices and the plan appear within a minute.',
     savedToday: 'Saved today',
@@ -571,8 +573,8 @@ export const en = {
   strip: {
     batteries: (p: number) => `Batteries ${p}%`,
     chargeLevel: 'Charge level',
-    aria: (now: number, end: number | null, cheapT: string | null, cheapC: string | null) =>
-      `Batteries at ${now}%` + (end != null ? `, planned ${end}% in 12 hours` : '') + (cheapT ? `. Cheapest power ahead at ${cheapT}, ${cheapC} per kWh` : ''),
+    aria: (now: number, end: number | null, endT: string | null, cheapT: string | null, cheapC: string | null) =>
+      `Batteries at ${now}%` + (end != null ? `, planned ${end}% at ${endT}` : '') + (cheapT ? `. Cheapest power ahead at ${cheapT}, ${cheapC} per kWh` : ''),
   },
   chart: {
     prices: 'Prices per 15 minutes',

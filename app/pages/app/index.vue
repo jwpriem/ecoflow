@@ -86,9 +86,15 @@
           <h2>{{ m.home.pricesAndPlan }}</h2>
           <NuxtLink to="/plan">{{ m.home.openPlan }}</NuxtLink>
         </div>
+        <!-- Today, tomorrow or both; tomorrow only once Tibber has its prices (around 13:00) -->
+        <div v-if="soc && plan?.slots.length" class="range-bar">
+          <Segmented v-model="rangeModel" :options="rangeOptions" />
+          <span v-if="!hasTomorrow" class="range-hint">{{ m.home.tomorrowSoon }}</span>
+        </div>
         <DayStrip
           v-if="soc && plan?.slots.length"
           :slots="plan.slots" :history="soc.history" :forecast="soc.forecast" :now="soc.now" :soc-now="soc.socNow" :reserve="soc.reserveSoc"
+          :range="shownRange"
         />
         <p v-else-if="plan" class="empty-text">{{ m.home.noPrices }}</p>
         <div v-else class="skeleton" style="height: 230px" />
@@ -219,6 +225,7 @@
 </template>
 
 <script setup lang="ts">
+import type { StripRange } from '~/components/DayStrip.vue'
 const api = useApi()
 // Shared with the rail, which shows the batteries on the other pages
 const d = useState<any>('dashboard', () => null)
@@ -237,6 +244,42 @@ const viewOptions = computed(() => [
   { value: 'clean' as const, label: m.value.home.viewClean },
   { value: 'detailed' as const, label: m.value.home.viewHouse },
 ])
+// Which days the prices-and-plan chart shows. The pick is kept on this device; when tomorrow's prices
+// aren't in yet (before about 13:00), Tomorrow and Both are greyed out and the chart shows today.
+const RANGE_KEY = 'home.stripRange'
+const stripRange = ref<StripRange>('today')
+onMounted(() => {
+  try {
+    const v = localStorage.getItem(RANGE_KEY)
+    if (v === 'tomorrow' || v === 'both') stripRange.value = v
+  } catch {
+    // Storage blocked: start on today
+  }
+})
+watch(stripRange, (v) => {
+  try {
+    localStorage.setItem(RANGE_KEY, v)
+  } catch {
+    // Storage blocked: the pick still holds while the page is open
+  }
+})
+const hasTomorrow = computed(() => {
+  if (!plan.value?.slots?.length) return false
+  const t = new Date(soc.value?.now ?? Date.now())
+  t.setHours(0, 0, 0, 0)
+  t.setDate(t.getDate() + 1)
+  return plan.value.slots.some((s: { slotStart: string }) => new Date(s.slotStart).getTime() >= t.getTime())
+})
+const shownRange = computed<StripRange>(() => (hasTomorrow.value ? stripRange.value : 'today'))
+const rangeModel = computed<StripRange>({ get: () => shownRange.value, set: (v) => (stripRange.value = v) })
+const rangeOptions = computed(() =>
+  (['today', 'tomorrow', 'both'] as const).map((value) => ({
+    value,
+    label: m.value.home.range[value],
+    disabled: value !== 'today' && !hasTomorrow.value,
+    hint: m.value.home.tomorrowSoon,
+  })),
+)
 const PROVIDER: Record<string, string> = { tibber: 'Tibber', solaredge: 'SolarEdge', ecoflow_official: 'EcoFlow', zeekr: 'Zeekr', tibber_app: 'Tibber app', hue: 'Philips Hue', nest: 'Google Nest', sonos: 'Sonos', abrp: 'ABRP', midea: 'Midea', tuya: 'Tuya', connectlife: 'ConnectLife' }
 const cents = (p: number) => `${num(p * 100, 1)} ct`
 
@@ -538,6 +581,8 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.range-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: -4px 0 18px; }
+.range-hint { font-size: 13px; color: var(--muted); }
 .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }
 .logo { height: 26px; width: auto; display: block; }
 .top-right { display: inline-flex; align-items: center; gap: 14px; }

@@ -1,20 +1,23 @@
-import { and, asc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, isNotNull, lt, sql } from 'drizzle-orm'
 import { devices, plans, samples } from '../db/schema'
 import type { DeviceState } from '../providers/ecoflow'
 import { projectSoc } from '../lib/socForecast'
-import { SLOT_MS, slotStartOf } from '../lib/time'
+import { SLOT_MS, addMs, slotStartOf, startOfLocalDay } from '../lib/time'
 import { effectiveStrategy } from '../services/strategy'
 import { solarForecastW } from '../services/solarForecast'
 
-const PAST_H = 12
-const FUTURE_H = 12
-
-/** Combined and per-battery charge level: the last 12 hours (15-min averages) and a 12-hour projection from the plan. */
+/**
+ * Combined and per-battery charge level: since local midnight (15-min averages) and a projection from the plan
+ * up to the end of tomorrow, so Home can show today, tomorrow or both. Tomorrow's part is only there once
+ * tomorrow's prices are in (around 13:00), because the plan has no slots before that.
+ */
 export default defineEventHandler(async (event) => {
   const { site } = await requireSite(event)
   const db = useDb()
   const now = new Date()
-  const from = new Date(slotStartOf(now).getTime() - PAST_H * 3600_000)
+  const from = startOfLocalDay(now, site.timezone)
+  // Two local days on; 48 hours is what /api/plan uses too, so both cover the same slots
+  const to = addMs(from, 48 * 3600_000)
   const slot = slotStartOf(now)
   // The batteries are only needed to pick the samples; everything else runs alongside
   const [devs, planRows, solar] = await Promise.all([
@@ -22,10 +25,9 @@ export default defineEventHandler(async (event) => {
     db
       .select()
       .from(plans)
-      .where(and(eq(plans.siteId, site.id), gte(plans.slotStart, slot)))
-      .orderBy(asc(plans.slotStart))
-      .limit((FUTURE_H * 3600_000) / SLOT_MS),
-    solarForecastW(db, site, slot, new Date(slot.getTime() + FUTURE_H * 3600_000)),
+      .where(and(eq(plans.siteId, site.id), gte(plans.slotStart, slot), lt(plans.slotStart, to)))
+      .orderBy(asc(plans.slotStart)),
+    solarForecastW(db, site, slot, to),
   ])
   const capacityWh = devs.reduce((s, d) => s + d.capacityWh, 0)
 

@@ -10,7 +10,7 @@
           <text :x="w - PR + 6" :y="ly(reserve) + 4">{{ Math.round(reserve * 100) }}%</text>
         </g>
         <path v-for="(seg, i) in histSegs" :key="i" :d="line(seg)" class="hist" pathLength="1" />
-        <path v-if="forecast.length > 1" :d="line(forecast)" class="fore" />
+        <path v-if="forecastShown.length > 1" :d="line(forecastShown)" class="fore" />
       </g>
 
       <!-- price per 15 minutes; the color is what the plan does in that slot -->
@@ -24,13 +24,21 @@
         <text :x="w - PR + 6" :y="py(0) + 4">{{ minP < 0 ? '0' : cents(minP > 0 ? 0 : minP) }}</text>
       </g>
 
-      <!-- now runs through both -->
-      <line :x1="xNow" :x2="xNow" :y1="LT - 4" :y2="PB" class="now" />
-      <circle :cx="xNow" :cy="ly(socNow)" r="4" class="now-dot" />
+      <!-- midnight between today and tomorrow, when both are shown -->
+      <g v-if="xMidnight != null">
+        <line :x1="xMidnight" :x2="xMidnight" :y1="LT - 4" :y2="PB" class="midnight" />
+        <text :x="xMidnight + 5" :y="LT + 4" class="day-label">{{ m.day.tomorrow }}</text>
+      </g>
+
+      <!-- now runs through both, when it is in view -->
+      <template v-if="nowInView">
+        <line :x1="xNow" :x2="xNow" :y1="LT - 4" :y2="PB" class="now" />
+        <circle :cx="xNow" :cy="ly(socNow)" r="4" class="now-dot" />
+      </template>
 
       <g class="axis">
         <text v-for="t in ticks" :key="t.x" :x="t.x" :y="H - 2" text-anchor="middle">{{ t.label }}</text>
-        <text :x="xNow" :y="H - 2" text-anchor="middle" class="axis-now">{{ m.common.now }}</text>
+        <text v-if="nowInView" :x="xNow" :y="H - 2" text-anchor="middle" class="axis-now">{{ m.common.now }}</text>
       </g>
 
       <g v-if="tip">
@@ -55,7 +63,11 @@
 <script setup lang="ts">
 interface Pt { ts: string | Date; soc: number }
 interface Slot { slotStart: string; total: number; action: string | null }
-const props = defineProps<{ slots: Slot[]; history: Pt[]; forecast: Pt[]; now: string; socNow: number; reserve: number }>()
+export type StripRange = 'today' | 'tomorrow' | 'both'
+const props = withDefaults(
+  defineProps<{ slots: Slot[]; history: Pt[]; forecast: Pt[]; now: string; socNow: number; reserve: number; range?: StripRange }>(),
+  { range: 'today' },
+)
 
 const { m } = useLocale()
 const ACTION: Record<string, { color: string }> = {
@@ -74,7 +86,6 @@ const PH = 84
 const PB = PT + PH
 const H = PB + 22
 const PR = 40
-const SPAN = 12 * 3600_000
 const SLOT = 15 * 60_000
 
 const wrap = ref<HTMLElement>()
@@ -90,8 +101,17 @@ onBeforeUnmount(() => ro?.disconnect())
 
 const ms = (v: string | Date) => new Date(v).getTime()
 const tNow = computed(() => ms(props.now))
-const t0 = computed(() => tNow.value - SPAN)
-const t1 = computed(() => tNow.value + SPAN)
+// Local midnights: today, tomorrow and the day after. setDate keeps 23- and 25-hour days (clock changes) right.
+const midnight = (days: number) => {
+  const d = new Date(tNow.value)
+  d.setHours(0, 0, 0, 0)
+  d.setDate(d.getDate() + days)
+  return d.getTime()
+}
+const t0 = computed(() => midnight(props.range === 'tomorrow' ? 1 : 0))
+const t1 = computed(() => midnight(props.range === 'today' ? 1 : 2))
+const nowInView = computed(() => tNow.value >= t0.value && tNow.value < t1.value)
+const xMidnight = computed(() => (props.range === 'both' ? x(midnight(1)) : null))
 const x = (t: number) => ((t - t0.value) / (t1.value - t0.value)) * (w.value - PR)
 const xNow = computed(() => x(tNow.value))
 const ly = (soc: number) => LT + (1 - Math.min(1, Math.max(0, soc))) * LH
@@ -133,18 +153,21 @@ const histSegs = computed(() => {
   return segs
 })
 const forecast = computed(() => props.forecast.filter((p) => ms(p.ts) <= t1.value))
+// What the forecast line draws: only the part from the window's start (tomorrow starts mid-projection)
+const forecastShown = computed(() => forecast.value.filter((p) => ms(p.ts) >= t0.value))
 const line = (seg: Pt[]) => seg.map((p, i) => `${i ? 'L' : 'M'}${x(ms(p.ts)).toFixed(1)},${ly(p.soc).toFixed(1)}`).join('')
 
 const ticks = computed(() => {
   const out: { x: number; label: string }[] = []
-  const step = w.value < 480 ? 6 : 3
+  const days = Math.round((t1.value - t0.value) / 86_400_000)
+  const step = (w.value < 480 ? 6 : 3) * days
   const start = new Date(t0.value)
   start.setMinutes(0, 0, 0)
   for (let t = start.getTime() + 3600_000; t < t1.value; t += 3600_000) {
     const h = new Date(t).getHours()
     if (h % step !== 0) continue
     const xx = x(t)
-    if (Math.abs(xx - xNow.value) < 30 || xx < 16 || xx > w.value - PR - 16) continue
+    if ((nowInView.value && Math.abs(xx - xNow.value) < 30) || xx < 16 || xx > w.value - PR - 16) continue
     out.push({ x: xx, label: `${String(h).padStart(2, '0')}:00` })
   }
   return out
@@ -166,7 +189,7 @@ function hover(e: PointerEvent) {
   const at = slot ? ms(slot.slotStart) : t
   tip.value = {
     x: slot ? x(at) + bw.value / 2 : px,
-    time: new Date(at).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' }) + (slot ? `–${new Date(at + SLOT).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' })}` : ''),
+    time: (props.range === 'both' && at >= midnight(1) ? `${m.value.day.tomorrow} ` : '') + new Date(at).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' }) + (slot ? `–${new Date(at + SLOT).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' })}` : ''),
     price: slot?.total ?? null,
     action: slot?.action ?? null,
     soc,
@@ -176,8 +199,9 @@ function hover(e: PointerEvent) {
 const aria = computed(() => {
   const cheapest = [...inWindow.value].filter((s) => ms(s.slotStart) >= tNow.value - SLOT).sort((a, b) => a.total - b.total)[0]
   const end = forecast.value.at(-1)
-  const cheapT = cheapest ? new Date(cheapest.slotStart).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' }) : null
-  return m.value.strip.aria(Math.round(props.socNow * 100), end ? Math.round(end.soc * 100) : null, cheapT, cheapest ? cents(cheapest.total) : null)
+  const hm = (t: string | Date) => new Date(t).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' })
+  const cheapT = cheapest ? hm(cheapest.slotStart) : null
+  return m.value.strip.aria(Math.round(props.socNow * 100), end ? Math.round(end.soc * 100) : null, end ? hm(end.ts) : null, cheapT, cheapest ? cents(cheapest.total) : null)
 })
 </script>
 
@@ -196,6 +220,8 @@ text { fill: var(--muted); font-size: 12px; font-stretch: 85%; font-variant-nume
 .drawn .prices rect { transform: scaleY(1); transition: transform 0.5s var(--ease-out); }
 .prices rect.past { opacity: 0.32; }
 .now { stroke: var(--text); stroke-width: 1.5; }
+.midnight { stroke: var(--rule); stroke-dasharray: 3 3; }
+.day-label { font-weight: 600; fill: var(--text-2); }
 .now-dot { fill: var(--text); stroke: var(--bg); stroke-width: 2; }
 .axis-now { fill: var(--text); font-weight: 600; }
 .cross { stroke: var(--text-2); stroke-dasharray: 1 3; }
