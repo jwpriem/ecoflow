@@ -8,7 +8,7 @@ const DATE = new Date('2026-10-25T11:50:00Z')
 describe('Zeekr HMAC signing', () => {
   it('sets the GMT date and the five HMAC headers', () => {
     const h = hmacHeaders('GET', 'https://host/overseas-app/region/url', '', 'ACCESS', 'SECRET', DATE)
-    expect(h['X-DATE']).toBe('Sun, 25 Oct 2026 11:50:00 GMT')
+    expect(h['X-DATE']).toBe('Sunday, 25 Oct 2026 11:50:00 GMT')
     expect(h['X-HMAC-ALGORITHM']).toBe('hmac-sha256')
     expect(h['X-HMAC-ACCESS-KEY']).toBe('ACCESS')
     expect(h['X-HMAC-SIGNATURE']).toMatch(/^[A-Za-z0-9+/]+=*$/)

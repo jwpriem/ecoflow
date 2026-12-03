@@ -32,7 +32,22 @@ const VEHCHARGE_PATH = 'ms-vehicle-status/api/v1.0/vehicle/status/qrvs'
 const CHARGELIMIT_PATH = 'ms-charge-manage/api/v1.0/charge/getLatestSoc'
 const CHARGECONTROL_PATH = 'ms-charge-manage/api/v1.0/charge/control'
 
+/** Asks the user center for the TSP code (tspClientId); carried over from the global app, not yet seen in an EU capture */
 const CLIENT_ID = '1JwLroFkFFIpgFGdTRrm4_nzkkwDkfHj7RxJQb7J8tc'
+
+/**
+ * Who the HMAC-signed calls say they come from: the EU app (com.zeekr.overseas 3.0.6), captured from it on
+ * 2 Dec 2026. The user center (zeekr-cuc-idaas) checks these and answers code 1001 to the global app's values
+ * (com.zeekr.global 1.4.1), which it accepted until that day.
+ */
+const EU_APP = {
+  version: '3.0.6',
+  clientId: '1d1921ad4d314ab7b0042a2fe0f479c3',
+  appAuthorization: '1009',
+  msgAppId: '10008',
+  msgClientId: '1009',
+  tenantCode: '3300671070785540000',
+}
 
 const REGION_LOGIN_SERVERS: Record<string, string> = {
   SEA: 'https://sea-snc-tsp-api-gw.zeekrlife.com/',
@@ -45,24 +60,24 @@ function defaultHeaders(countryCode: string): Record<string, string> {
   return {
     'accept-encoding': 'gzip',
     'accept-language': 'en-AU',
-    'app-authorization': '1003',
+    'app-authorization': EU_APP.appAuthorization,
     'app-code': '32816dbd-ff17-47b7-e250-5dae7d9f8cd4',
     appcode: 'eu-app',
     appid: 'TSP',
     appsecret: 'zeekr_tis',
-    appversion: '1.4.1',
+    appversion: EU_APP.version,
     'call-source': 'android',
-    'client-id': CLIENT_ID,
+    'client-id': EU_APP.clientId,
     'Content-Type': 'application/json; charset=UTF-8',
     country: countryCode,
     'device-name': 'sdk_gphone64_x86_64',
     'device-type': 'app',
     language: 'en',
-    msgappid: '11002',
-    msgclientid: '1003',
+    msgappid: EU_APP.msgAppId,
+    msgclientid: EU_APP.msgClientId,
     registcountry: countryCode,
-    'tmp-tenant-code': '3300743799505195008',
-    'user-agent': 'Device/GoogleAppName/com.zeekr.globalAppVersion/1.4.1Platform/androidOSVersion/16Ditto/true',
+    'tmp-tenant-code': EU_APP.tenantCode,
+    'user-agent': `Device/GoogleAppName/com.zeekr.overseasAppVersion/${EU_APP.version}Platform/androidOSVersion/16Ditto/true`,
   }
 }
 
