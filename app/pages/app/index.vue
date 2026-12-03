@@ -178,19 +178,20 @@
           </NuxtLink>
         </div>
         <!-- Music now: a sheet to pick the music and volume, starting from the morning music's. While something plays on
-             those speakers the round button pauses it, and while it is paused the button carries on with it. -->
-        <div v-if="music" class="house-row">
+             those speakers the round button pauses it, and while it is paused the button carries on with it. Speakers
+             that are not grouped (TV on the soundbar, music on the Move) get a line each, with a button of their own. -->
+        <div v-for="r in musicRows" :key="r.key" class="house-row">
           <button type="button" class="hr-main hr-button" @click="musicOpen = true">
-            <span class="hr-icon" :class="{ on: musicPlaying }" aria-hidden="true"><AppIcon name="speaker" /></span>
+            <span class="hr-icon" :class="{ on: r.state === 'playing' }" aria-hidden="true"><AppIcon name="speaker" /></span>
             <span class="hr-text">
-              <span class="hr-title">{{ m.home.music.row }}</span>
-              <span class="hr-detail" :class="{ error: !!musicError }" role="status">{{ musicError || musicText }}</span>
+              <span class="hr-title">{{ r.name ?? m.home.music.row }}</span>
+              <span class="hr-detail" :class="{ error: musicError?.key === r.key }" role="status">{{ musicError?.key === r.key ? musicError.text : musicRowText(r) }}</span>
             </span>
           </button>
           <button
-            type="button" class="hr-power" :class="{ on: musicPlaying }" :aria-label="musicButtonLabel" :disabled="musicBusy" @click="musicButton"
+            type="button" class="hr-power" :class="{ on: r.state === 'playing' }" :aria-label="musicButtonLabel(r)" :disabled="musicBusy === r.key" @click="musicButton(r)"
           >
-            <AppIcon :name="musicPlaying ? 'pause' : 'play'" />
+            <AppIcon :name="r.state === 'playing' ? 'pause' : 'play'" />
           </button>
         </div>
         <div v-if="d.around?.security" class="house-row">
@@ -410,64 +411,89 @@ interface HomeMusic { speakers: string[]; source: { kind: 'favorite' | 'playlist
 const music = computed<HomeMusic | null>(() => d.value?.around?.music ?? null)
 const musicOpen = ref(false)
 // What plays on those speakers now, asked of Sonos with each refresh of Home; null until it answered
-const musicNow = ref<{ state: 'playing' | 'paused' | 'idle'; title: string | null } | null>(null)
-const musicBusy = ref(false)
-const musicError = ref('')
+type MusicState = 'playing' | 'paused' | 'idle'
+interface MusicGroupNow { id: string; name: string; state: MusicState; title: string | null }
+interface MusicNowAnswer { state: MusicState; title: string | null; groups?: MusicGroupNow[] }
+const musicNow = ref<MusicNowAnswer | null>(null)
+// One line per Home row: the whole music when it is one group (or nothing plays), else each group on its own
+interface MusicRow { key: string; groupId: string | null; name: string | null; state: MusicState; title: string | null }
+const musicRows = computed<MusicRow[]>(() => {
+  if (!music.value) return []
+  const now = musicNow.value
+  const groups = now?.groups ?? []
+  if (groups.length > 1) {
+    // By name, so a line doesn't jump when its music pauses
+    return [...groups].sort((a, b) => a.name.localeCompare(b.name)).map((g) => ({ key: g.id, groupId: g.id, name: g.name, state: g.state, title: g.title }))
+  }
+  return [{ key: 'all', groupId: groups[0]?.id ?? null, name: null, state: now?.state ?? 'idle', title: now?.title ?? null }]
+})
+const musicBusy = ref<string | null>(null)
+const musicError = ref<{ key: string; text: string } | null>(null)
 // After a tap, Sonos may still report the old state for a moment: a refresh right after doesn't undo the button
 let musicTappedAt = 0
-const musicPlaying = computed(() => musicNow.value?.state === 'playing')
-const musicText = computed(() => {
-  const now = musicNow.value
+function musicRowText(r: MusicRow) {
   const t = m.value.home.music
-  if (now?.state === 'playing') return now.title ? t.nowPlaying(now.title) : t.playingNow
-  if (now?.state === 'paused') return now.title ? t.pausedTitle(now.title) : t.paused
+  if (r.state === 'playing') return r.title ? t.nowPlaying(r.title) : t.playingNow
+  if (r.state === 'paused') return r.title ? t.pausedTitle(r.title) : t.paused
   const v = music.value
   if (!v?.speakers.length) return t.noSpeakers
   return v.source ? `${v.source.name} · ${v.speakers.join(' + ')}` : v.speakers.join(' + ')
-})
-const musicButtonLabel = computed(() => {
-  const s = musicNow.value?.state
-  return s === 'playing' ? m.value.home.music.pause : s === 'paused' ? m.value.home.music.resume : m.value.home.music.title
-})
+}
+function musicButtonLabel(r: MusicRow) {
+  const t = m.value.home.music
+  const label = r.state === 'playing' ? t.pause : r.state === 'paused' ? t.resume : t.title
+  return r.name && r.state !== 'idle' ? `${label}: ${r.name}` : label
+}
+
+/** Keep the titles we had when Sonos gives none (between tracks) */
+function withTitles(r: MusicNowAnswer): MusicNowAnswer {
+  const before = musicNow.value
+  const groups = (r.groups ?? []).map((g) => ({ ...g, title: g.title ?? before?.groups?.find((o) => o.id === g.id)?.title ?? null }))
+  return { ...r, title: r.title ?? (r.state !== 'idle' ? groups[0]?.title ?? before?.title ?? null : null), groups }
+}
 
 async function loadMusicNow() {
   if (!music.value || musicBusy.value) return
   const asked = Date.now()
   try {
-    const r = await api<{ state: 'playing' | 'paused' | 'idle'; title: string | null }>('/api/sonos/now')
+    const r = await api<MusicNowAnswer>('/api/sonos/now')
     if (asked < musicTappedAt + 5000) return
-    // Keep the title we had when Sonos gives none (between tracks)
-    musicNow.value = { ...r, title: r.title ?? (r.state !== 'idle' ? musicNow.value?.title ?? null : null) }
+    musicNow.value = withTitles(r)
   } catch {
     // The line falls back to the morning music; Settings › Sonos says what is wrong
   }
 }
 
-/** Playing: pause it. Paused: carry on. Nothing loaded: pick something in the sheet. */
-async function musicButton() {
-  const s = musicNow.value?.state
+/** Playing: pause it. Paused: carry on. Nothing loaded: pick something in the sheet. On its own line, only that group. */
+async function musicButton(row: MusicRow) {
+  const s = row.state
   if (s !== 'playing' && s !== 'paused') {
     musicOpen.value = true
     return
   }
-  musicBusy.value = true
-  musicError.value = ''
+  musicBusy.value = row.key
+  musicError.value = null
   try {
-    const r = await api<{ state: 'playing' | 'paused' | 'idle' }>('/api/sonos/playback', { method: 'POST', body: { action: s === 'playing' ? 'pause' : 'play' } })
+    const body = { action: s === 'playing' ? 'pause' : 'play', ...(row.key !== 'all' && row.groupId ? { groupId: row.groupId } : {}) }
+    const r = await api<MusicNowAnswer>('/api/sonos/playback', { method: 'POST', body })
     musicTappedAt = Date.now()
-    musicNow.value = { state: r.state, title: r.state === 'idle' ? null : musicNow.value?.title ?? null }
+    musicNow.value = withTitles(r)
     haptic('success')
   } catch (e: any) {
-    musicError.value = serverText(e?.data?.statusMessage) || m.value.home.music.controlFailed
+    const key = row.key
+    musicError.value = { key, text: serverText(e?.data?.statusMessage) || m.value.home.music.controlFailed }
     haptic('error')
-    setTimeout(() => (musicError.value = ''), 6000)
+    setTimeout(() => {
+      if (musicError.value?.key === key) musicError.value = null
+    }, 6000)
   } finally {
-    musicBusy.value = false
+    musicBusy.value = null
   }
 }
 function afterMusic(r: { source: { name: string } }) {
   musicTappedAt = Date.now()
-  musicNow.value = { state: 'playing', title: r.source.name }
+  // Started on the morning speakers grouped together: one line again until Sonos says otherwise
+  musicNow.value = { state: 'playing', title: r.source.name, groups: [] }
 }
 
 // The last ring at the door, kept by the server from Nest's events
