@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { existsSync } from 'node:fs'
 import { customSoundId, DEFAULT_DOORBELL, DEFAULT_MORNING, localClock, MORNING_MAX_ATTEMPTS, MORNING_WINDOW_MIN, morningDue, morningSettings, musicGroups, DOORBELL_SOUNDS, doorbellSettings, findSpeaker, isDoorbellSound, isPlayerId, seasonOn, sniffAudio, SOUND_FILES, sonosSpeakers } from '../server/lib/sonos'
 import { resetProviders } from '../server/providers/http'
-import { sonosAudioClip, sonosAuthorizeUrl, sonosCreateGroup, SonosError, sonosFavorites, sonosLoadMusic, sonosPlayerVolume, sonosGroupsOf, sonosNowPlaying, sonosPlayback, sonosExchangeCode, sonosPlayersOf, sonosRefresh, sonosTokenNeedsRefresh } from '../server/providers/sonos'
+import { sonosAudioClip, sonosAuthorizeUrl, sonosCreateGroup, SonosError, sonosFavorites, sonosLoadMusic, sonosPlayerVolume, sonosGroupsOf, sonosNowPlaying, sonosPlaying, sonosGroupVolume, sonosSetGroupVolume, sonosSetGroupMembers, sonosPlayback, sonosExchangeCode, sonosPlayersOf, sonosRefresh, sonosTokenNeedsRefresh } from '../server/providers/sonos'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -344,6 +344,36 @@ describe('pause and carry on from Home', () => {
     expect(await sonosNowPlaying(auth, 'G1')).toBe('TV')
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ container: { type: 'linein' } }), { status: 200 })))
     expect(await sonosNowPlaying(auth, 'G1')).toBe('Line-in')
+  })
+
+  it('gives the cards a title, a line under it and https cover art', async () => {
+    const meta = {
+      container: { name: 'Winterwärme', type: 'station', service: { name: 'Sonos Radio' }, imageUrl: 'http://192.168.1.5/art.jpg' },
+      currentItem: { track: { name: 'Snow', artist: { name: 'Nils' }, imageUrl: 'https://img.example/snow.jpg' } },
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(meta), { status: 200 })))
+    expect(await sonosPlaying(auth, 'G1')).toEqual({ title: 'Snow', subtitle: 'Nils', artist: 'Nils', art: 'https://img.example/snow.jpg', tv: false })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ container: meta.container }), { status: 200 })))
+    // A station: its name and service; art from the speaker on the LAN can't be shown in the app
+    expect(await sonosPlaying(auth, 'G1')).toEqual({ title: 'Winterwärme', subtitle: 'Sonos Radio', artist: null, art: null, tv: false })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ container: { type: 'linein.homeTheater.spdif' } }), { status: 200 })))
+    expect((await sonosPlaying(auth, 'G1')).tv).toBe(true)
+  })
+
+  it('sets a group\'s speakers and volume', async () => {
+    const calls: Array<{ url: string; method: string; body?: unknown }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        calls.push({ url, method: String(init.method), body: init.body ? JSON.parse(String(init.body)) : undefined })
+        return new Response(JSON.stringify(url.endsWith('/groupVolume') && init.method === 'GET' ? { volume: 14, muted: false } : {}), { status: 200 })
+      }),
+    )
+    expect(await sonosGroupVolume(auth, 'G:1')).toBe(14)
+    await sonosSetGroupVolume(auth, 'G:1', 140)
+    await sonosSetGroupMembers(auth, 'G:1', ['RINCON_BEAM', 'RINCON_MOVE'])
+    expect(calls[1]).toMatchObject({ method: 'POST', url: expect.stringMatching(/\/groups\/G%3A1\/groupVolume$/), body: { volume: 100 } })
+    expect(calls[2]).toMatchObject({ method: 'POST', url: expect.stringMatching(/\/groups\/G%3A1\/groups\/setGroupMembers$/), body: { playerIds: ['RINCON_BEAM', 'RINCON_MOVE'] } })
   })
 
   it('shows the station when there is no track', async () => {

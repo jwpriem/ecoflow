@@ -104,6 +104,10 @@
     <template v-else-if="name === 'pause'">
       <path d="M8.5 5.5v13M15.5 5.5v13" />
     </template>
+    <template v-else-if="name === 'tv'">
+      <rect x="3" y="5" width="18" height="12" rx="2.5" />
+      <path d="M8.5 20h7" />
+    </template>
     <template v-else-if="name === 'speaker-off'">
       <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
       <path d="m16 9.5 5 5M21 9.5l-5 5" />

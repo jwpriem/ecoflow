@@ -45,6 +45,11 @@ import {
   sonosGroupsOf,
   sonosHouseholds,
   sonosNowPlaying,
+  type SonosPlaying,
+  sonosPlaying,
+  sonosGroupVolume,
+  sonosSetGroupVolume,
+  sonosSetGroupMembers,
   sonosPlayback,
   sonosPlayersOf,
   sonosRefresh,
@@ -522,6 +527,80 @@ export function musicPlayback(db: Db, site: Site, key: string, action: unknown, 
     const rank: Record<MusicState, number> = { playing: 0, paused: 1, idle: 2 }
     groups.sort((a, b) => rank[a.state] - rank[b.state])
     return { state: groups[0]!.state, title: groups[0]!.title, groups }
+  }).catch(sonosHttpError)
+}
+
+/** A group in Settings › Sonos: its speakers, coordinator first, what it plays and how loud */
+export interface SonosGroupNow {
+  id: string
+  coordinatorId: string | null
+  state: MusicState
+  players: Array<{ id: string; name: string }>
+  playing: SonosPlaying | null
+  volume: number | null
+}
+
+async function householdOf(auth: SonosAuth, s: MorningSettings): Promise<string | null> {
+  return s.householdId ?? (await sonosHouseholds(auth))[0] ?? null
+}
+
+/** Every group of the household with what it plays and its volume, asked side by side; a group that won't say still shows */
+async function allGroups(auth: SonosAuth, householdId: string): Promise<SonosGroupNow[]> {
+  const groups = musicGroups(await sonosGroupsOf(auth, householdId), [])
+  const out = await Promise.all(
+    groups.map(async (g) => {
+      const ids = [...(g.playerIds ?? [])].sort((a, b) => Number(b === g.coordinatorId) - Number(a === g.coordinatorId))
+      const [playing, volume] = await Promise.all([sonosPlaying(auth, g.id).catch(() => null), sonosGroupVolume(auth, g.id).catch(() => null)])
+      return { id: g.id, coordinatorId: g.coordinatorId ?? null, state: g.state, players: ids.map((id, i) => ({ id, name: g.playerNames?.[i] ?? id })), playing, volume }
+    }),
+  )
+  return out.sort((a, b) => (a.players[0]?.name ?? '').localeCompare(b.players[0]?.name ?? ''))
+}
+
+/** The household's groups now, for the cards in Settings › Sonos */
+export function listGroups(db: Db, site: Site, key: string): Promise<SonosGroupNow[]> {
+  return withSonos(db, site, key, async (auth, sonos) => {
+    const householdId = await householdOf(auth, morningSettings(sonos.meta))
+    return householdId ? allGroups(auth, householdId) : []
+  })
+}
+
+/** Sonos takes a moment to settle a regrouping before it lists the groups as they are */
+const settle = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/**
+ * Change a group from Settings › Sonos, like the Sonos app does:
+ * - { groupId, playerIds }: exactly these speakers in the group; the ones left out go on their own, new ones join its music
+ * - { split: groupId }: every speaker on its own; the coordinator keeps the music
+ * - { groupId, volume }: the group's volume
+ * Answers with the groups after it.
+ */
+export function changeGroups(db: Db, site: Site, key: string, body: { groupId?: unknown; playerIds?: unknown; split?: unknown; volume?: unknown }, opts: { settleMs?: number } = {}): Promise<SonosGroupNow[]> {
+  const groupId = body.split ?? body.groupId
+  if (typeof groupId !== 'string' || !groupId || groupId.length > 200) throw createError({ statusCode: 400, statusMessage: 'Unknown group' })
+  const members = body.playerIds
+  if (body.split === undefined && members !== undefined && (!Array.isArray(members) || !members.length || members.length > 32 || !members.every(isPlayerId)))
+    throw createError({ statusCode: 400, statusMessage: 'Pick a speaker first' })
+  const volume = body.volume === undefined ? undefined : Number(body.volume)
+  if (volume !== undefined && !Number.isFinite(volume)) throw createError({ statusCode: 400, statusMessage: 'Volume must be a number' })
+  if (body.split === undefined && members === undefined && volume === undefined) throw createError({ statusCode: 400, statusMessage: 'Nothing to change' })
+  return withSonos(db, site, key, async (auth, sonos) => {
+    const householdId = await householdOf(auth, morningSettings(sonos.meta))
+    if (!householdId) throw createError({ statusCode: 400, statusMessage: 'Sonos has no speakers' })
+    const groups = musicGroups(await sonosGroupsOf(auth, householdId), [])
+    const g = groups.find((x) => x.id === groupId)
+    if (!g) throw createError({ statusCode: 409, statusMessage: 'The speakers were regrouped in the meantime' })
+    if (volume !== undefined) {
+      await sonosSetGroupVolume(auth, g.id, volume)
+    } else {
+      const known = new Set(groups.flatMap((x) => x.playerIds ?? []))
+      const lead = g.coordinatorId ?? g.playerIds?.[0]
+      const ids = body.split !== undefined ? (lead ? [lead] : []) : [...new Set(members as string[])]
+      if (!ids.length || !ids.every((id) => known.has(id))) throw createError({ statusCode: 400, statusMessage: 'That speaker is not in the household any more' })
+      await sonosSetGroupMembers(auth, g.id, ids)
+      await settle(opts.settleMs ?? 700)
+    }
+    return allGroups(auth, householdId)
   }).catch(sonosHttpError)
 }
 

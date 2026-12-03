@@ -330,6 +330,8 @@
       <section v-if="!loadError && (!sonos?.meta.authorized || !isOwner)" class="group">
         <p class="foot">{{ isOwner ? m.settings.sonosFirst : m.settings.ownerOnly }} <NuxtLink v-if="isOwner" to="/settings/connections">{{ m.settings.sections.connections }}</NuxtLink></p>
       </section>
+      <!-- The speakers as they play now, a card per group: pause, volume and which speakers play together -->
+      <SonosRooms v-if="sonos?.configured && sonos.meta.authorized && isOwner" />
       <!-- The doorbell: which speaker plays it and what it sounds like. A section of its own, where you look for it;
            the Security tab links here (/settings/sonos#doorbell) -->
       <section v-if="sonos?.configured && sonos.meta.authorized && isOwner" id="doorbell" class="group">
