@@ -70,7 +70,8 @@ function defaultHeaders(countryCode: string): Record<string, string> {
     'client-id': EU_APP.clientId,
     'Content-Type': 'application/json; charset=UTF-8',
     country: countryCode,
-    'device-name': 'sdk_gphone64_x86_64',
+    // The user center answers 1001 to the x86 emulator's name (seen 3 Dec 2026); any phone name passes
+    'device-name': 'Pixel 7',
     'device-type': 'app',
     language: 'en',
     msgappid: EU_APP.msgAppId,
@@ -270,7 +271,9 @@ export async function zeekrLogin(creds: ZeekrCredentials): Promise<ZeekrSession>
   await hmacCall(creds, authToken, 'POST', `${appServerHost}${PROTOCOL_PATH}`, { country: creds.countryCode || 'NL' }).catch(() => undefined)
   await hmacCall(creds, authToken, 'GET', `${appServerHost}${INBOX_PATH}`).catch(() => undefined)
 
-  const tsp = await hmacCall(creds, authToken, 'GET', `${userCenterHost}${TSPCODE_PATH}?tspClientId=${CLIENT_ID}`)
+  // Not yet seen from the EU app: try its client id first, then the one the global app used
+  let tsp = await hmacCall(creds, authToken, 'GET', `${userCenterHost}${TSPCODE_PATH}?tspClientId=${EU_APP.clientId}`)
+  if (!tsp.data?.code) tsp = await hmacCall(creds, authToken, 'GET', `${userCenterHost}${TSPCODE_PATH}?tspClientId=${CLIENT_ID}`)
   const tspCode = tsp.data?.code
   if (!tspCode) throw new ZeekrError(`Could not fetch the TSP code: ${zeekrRefusal(tsp)}`)
   await hmacCall(creds, authToken, 'GET', `${userCenterHost}${UPDATELANG_PATH}?language=en`).catch(() => undefined)
