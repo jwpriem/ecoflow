@@ -201,7 +201,7 @@ export interface SonosGroupRaw {
   coordinatorId?: string
   playbackState?: SonosPlaybackState | string
   playerIds?: string[]
-  /** The names of its speakers, coordinator first, from the same answer */
+  /** The names of its speakers, coordinator first, from the same answer (in the order of the sorted playerIds) */
   playerNames?: string[]
 }
 
@@ -213,24 +213,65 @@ export async function sonosGroupsOf(auth: SonosAuth, householdId: string): Promi
     .filter((g) => g?.id)
     .map((g) => {
       const ids = [...(g.playerIds ?? [])].sort((a, b) => Number(b === g.coordinatorId) - Number(a === g.coordinatorId))
-      return { ...g, playerNames: ids.map((id) => names.get(id)).filter((n): n is string => !!n) }
+      return { ...g, playerNames: ids.map((id) => names.get(id) || id) }
     })
+}
+
+/** What a group plays, for Home's line and the cards in Settings › Sonos */
+export interface SonosPlaying {
+  /** Track, station or playlist; "TV" for TV on a soundbar; null when Sonos says nothing useful */
+  title: string | null
+  /** Artist, or the station or playlist under a track, or the service */
+  subtitle: string | null
+  /** The artist of a track, when Sonos says */
+  artist: string | null
+  /** Cover art; https only, so the app can show it */
+  art: string | null
+  tv: boolean
+}
+
+const httpsOnly = (u: unknown) => (typeof u === 'string' && /^https:\/\//.test(u) && u.length < 2000 ? u : null)
+
+export async function sonosPlaying(auth: SonosAuth, groupId: string): Promise<SonosPlaying> {
+  type Img = { imageUrl?: string; images?: Array<{ url?: string }> }
+  const r = await call<{
+    container?: { name?: string; type?: string; service?: { name?: string } } & Img
+    currentItem?: { track?: { name?: string; artist?: { name?: string }; album?: { name?: string }; service?: { name?: string } } & Img }
+  }>('GET', `/groups/${encodeURIComponent(groupId)}/playbackMetadata`, auth)
+  const track = String(r.currentItem?.track?.name ?? '').trim()
+  const artist = String(r.currentItem?.track?.artist?.name ?? '').trim()
+  const container = String(r.container?.name ?? '').trim()
+  const service = String(r.container?.service?.name ?? r.currentItem?.track?.service?.name ?? '').trim()
+  // TV on the soundbar comes in as line-in with no track and often no name
+  const type = String(r.container?.type ?? '')
+  const t = r.currentItem?.track
+  const art = httpsOnly(t?.imageUrl) ?? httpsOnly(t?.images?.[0]?.url) ?? httpsOnly(r.container?.imageUrl) ?? httpsOnly(r.container?.images?.[0]?.url)
+  if (type.startsWith('linein.homeTheater')) return { title: 'TV', subtitle: null, artist: null, art: null, tv: true }
+  if (track) return { title: track, subtitle: artist || (container && container !== track ? container : null) || service || null, artist: artist || null, art, tv: false }
+  const title = container || (type.startsWith('linein') ? 'Line-in' : null)
+  return { title, subtitle: title ? service || null : null, artist: null, art, tv: false }
 }
 
 /** The track (and artist) or station a group plays, for Home's line; null when Sonos says nothing useful */
 export async function sonosNowPlaying(auth: SonosAuth, groupId: string): Promise<string | null> {
-  const r = await call<{ container?: { name?: string; type?: string }; currentItem?: { track?: { name?: string; artist?: { name?: string } } }; streamInfo?: string }>(
-    'GET',
-    `/groups/${encodeURIComponent(groupId)}/playbackMetadata`,
-    auth,
-  )
-  const track = String(r.currentItem?.track?.name ?? '').trim()
-  const artist = String(r.currentItem?.track?.artist?.name ?? '').trim()
-  if (track) return artist ? `${track} · ${artist}` : track
-  // TV on the soundbar comes in as line-in with no track and often no name
-  const type = String(r.container?.type ?? '')
-  if (type.startsWith('linein.homeTheater')) return 'TV'
-  return String(r.container?.name ?? '').trim() || (type.startsWith('linein') ? 'Line-in' : null)
+  const p = await sonosPlaying(auth, groupId)
+  return p.title && p.artist ? `${p.title} · ${p.artist}` : p.title
+}
+
+/** A group's volume, 0–100 */
+export async function sonosGroupVolume(auth: SonosAuth, groupId: string): Promise<number | null> {
+  const r = await call<{ volume?: number }>('GET', `/groups/${encodeURIComponent(groupId)}/groupVolume`, auth)
+  return typeof r.volume === 'number' ? r.volume : null
+}
+
+/** Set a group's volume; Sonos keeps the speakers' balance within the group */
+export function sonosSetGroupVolume(auth: SonosAuth, groupId: string, volume: number) {
+  return call('POST', `/groups/${encodeURIComponent(groupId)}/groupVolume`, auth, { volume: Math.round(Math.min(100, Math.max(0, volume))) })
+}
+
+/** Make exactly these speakers the group's members: the ones left out go on their own, new ones join its music */
+export function sonosSetGroupMembers(auth: SonosAuth, groupId: string, playerIds: string[]) {
+  return call<{ group?: { id?: string } }>('POST', `/groups/${encodeURIComponent(groupId)}/groups/setGroupMembers`, auth, { playerIds })
 }
 
 /** Pause or carry on with what the group has loaded */
