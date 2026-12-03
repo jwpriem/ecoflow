@@ -573,9 +573,17 @@ const settle = (ms: number) => new Promise((r) => setTimeout(r, ms))
  * - { groupId, playerIds }: exactly these speakers in the group; the ones left out go on their own, new ones join its music
  * - { split: groupId }: every speaker on its own; the coordinator keeps the music
  * - { groupId, volume }: the group's volume
+ * - { groupId, action: 'play' | 'pause' }: pause it, or start what it has loaded, whatever it does now
+ * - { groupId, source: { kind, id } }: start a favorite or Sonos playlist on it
  * Answers with the groups after it.
  */
-export function changeGroups(db: Db, site: Site, key: string, body: { groupId?: unknown; playerIds?: unknown; split?: unknown; volume?: unknown }, opts: { settleMs?: number } = {}): Promise<SonosGroupNow[]> {
+export async function changeGroups(
+  db: Db,
+  site: Site,
+  key: string,
+  body: { groupId?: unknown; playerIds?: unknown; split?: unknown; volume?: unknown; action?: unknown; source?: unknown },
+  opts: { settleMs?: number } = {},
+): Promise<SonosGroupNow[]> {
   const groupId = body.split ?? body.groupId
   if (typeof groupId !== 'string' || !groupId || groupId.length > 200) throw createError({ statusCode: 400, statusMessage: 'Unknown group' })
   const members = body.playerIds
@@ -583,14 +591,24 @@ export function changeGroups(db: Db, site: Site, key: string, body: { groupId?: 
     throw createError({ statusCode: 400, statusMessage: 'Pick a speaker first' })
   const volume = body.volume === undefined ? undefined : Number(body.volume)
   if (volume !== undefined && !Number.isFinite(volume)) throw createError({ statusCode: 400, statusMessage: 'Volume must be a number' })
-  if (body.split === undefined && members === undefined && volume === undefined) throw createError({ statusCode: 400, statusMessage: 'Nothing to change' })
+  const action = body.action
+  if (action !== undefined && action !== 'play' && action !== 'pause') throw createError({ statusCode: 400, statusMessage: 'Unknown action' })
+  // The music is checked against the household's favorites and playlists first, like music now from Home
+  const music = body.source === undefined ? null : await findMusic(db, site, key, null, body.source).catch(sonosHttpError)
+  if (body.split === undefined && members === undefined && volume === undefined && action === undefined && !music) throw createError({ statusCode: 400, statusMessage: 'Nothing to change' })
   return withSonos(db, site, key, async (auth, sonos) => {
     const householdId = await householdOf(auth, morningSettings(sonos.meta))
     if (!householdId) throw createError({ statusCode: 400, statusMessage: 'Sonos has no speakers' })
     const groups = musicGroups(await sonosGroupsOf(auth, householdId), [])
     const g = groups.find((x) => x.id === groupId)
     if (!g) throw createError({ statusCode: 409, statusMessage: 'The speakers were regrouped in the meantime' })
-    if (volume !== undefined) {
+    if (music) {
+      await sonosLoadMusic(auth, g.id, music.source.kind, music.source.id)
+      await settle(opts.settleMs ?? 700)
+    } else if (action !== undefined) {
+      await sonosPlayback(auth, g.id, action)
+      await settle(opts.settleMs ?? 400)
+    } else if (volume !== undefined) {
       await sonosSetGroupVolume(auth, g.id, volume)
     } else {
       const known = new Set(groups.flatMap((x) => x.playerIds ?? []))

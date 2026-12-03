@@ -23,20 +23,23 @@
         </header>
 
         <div class="now">
-          <div class="cover" :class="{ empty: !g.playing?.art }">
+          <button type="button" class="pick-music" :aria-label="t.pickLabel(groupName(g))" @click="pickFor(g)">
+          <span class="cover" :class="{ empty: !g.playing?.art }">
             <img v-if="g.playing?.art" :src="g.playing.art" alt="" loading="lazy" referrerpolicy="no-referrer" />
             <AppIcon v-else :name="g.playing?.tv ? 'tv' : 'speaker'" />
-          </div>
-          <div class="now-text">
+          </span>
+          <span class="now-text">
             <span class="now-title">
               <span class="ellipsis">{{ g.playing?.title ?? t.nothing }}</span>
               <span v-if="g.state === 'playing'" class="bars" aria-hidden="true"><i /><i /><i /></span>
             </span>
             <span class="now-sub ellipsis">{{ subline(g) }}</span>
-          </div>
+          </span>
+          </button>
           <button
-            v-if="g.state !== 'idle'" type="button" class="play" :class="{ on: g.state === 'playing' }"
-            :aria-label="g.state === 'playing' ? t.pause(groupName(g)) : t.resume(groupName(g))" :disabled="busy === g.id" @click="playback(g)"
+            type="button" class="play" :class="{ on: g.state === 'playing' }"
+            :aria-label="g.state === 'playing' ? t.pause(groupName(g)) : g.state === 'paused' ? t.resume(groupName(g)) : t.start(groupName(g))"
+            :disabled="busy === g.id" @click="playback(g)"
           >
             <AppIcon :name="g.state === 'playing' ? 'pause' : 'play'" />
           </button>
@@ -74,6 +77,29 @@
           <span class="grow" />
           <button type="button" @click="close">{{ t.cancel }}</button>
           <button type="submit" class="primary" :disabled="busy === 'sheet' || !picked.size || !changed">{{ busy === 'sheet' ? t.saving : t.save }}</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Start a favorite or Sonos playlist on one group -->
+    <dialog ref="musicDlg" class="sheet" @close="musicFor = null" @click.self="musicDlg?.close()">
+      <form v-if="musicFor" method="dialog" @submit.prevent="startMusic">
+        <h2 tabindex="-1" autofocus>{{ t.musicTitle(groupName(musicFor)) }}</h2>
+        <select v-model="musicPick" :disabled="musicLoading && !musicItems.length" :aria-label="m.settings.sonosMorning.music">
+          <option value="" disabled>{{ musicLoading ? m.settings.sonosMorning.loadingMusic : m.settings.sonosMorning.pickMusic }}</option>
+          <optgroup v-if="favorites.length" :label="m.settings.sonosMorning.favorites">
+            <option v-for="f in favorites" :key="f.id" :value="`favorite:${f.id}`">{{ f.service ? `${f.name} · ${f.service}` : f.name }}</option>
+          </optgroup>
+          <optgroup v-if="playlists.length" :label="m.settings.sonosMorning.playlists">
+            <option v-for="p in playlists" :key="p.id" :value="`playlist:${p.id}`">{{ p.name }}</option>
+          </optgroup>
+        </select>
+        <p v-if="musicLoaded && !musicItems.length" class="small muted">{{ m.settings.sonosMorning.noMusic }}</p>
+        <p v-if="musicError" class="small neg">{{ musicError }}</p>
+        <div class="actions">
+          <span class="grow" />
+          <button type="button" @click="musicDlg?.close()">{{ t.cancel }}</button>
+          <button type="submit" class="primary" :disabled="busy === 'music' || !musicPick">{{ busy === 'music' ? t.saving : t.play }}</button>
         </div>
       </form>
     </dialog>
@@ -128,16 +154,68 @@ function showRowError(id: string, e: any) {
   }, 6000)
 }
 
+/** Playing: pause. Paused, or silent with something loaded: carry on. Nothing loaded, or Sonos won't: pick music. */
 async function playback(g: Group) {
+  if (g.state === 'idle' && !g.playing?.title) return pickFor(g)
   busy.value = g.id
   rowError.value = null
   const action = g.state === 'playing' ? 'pause' : 'play'
   try {
-    await api('/api/sonos/playback', { method: 'POST', body: { action, groupId: g.id } })
-    g.state = action === 'pause' ? 'paused' : 'playing'
+    groups.value = await api<Group[]>('/api/sonos/groups', { method: 'POST', body: { groupId: g.id, action } })
     haptic('success')
   } catch (e: any) {
-    showRowError(g.id, e)
+    if (g.state === 'idle') pickFor(g)
+    else showRowError(g.id, e)
+  } finally {
+    busy.value = null
+  }
+}
+
+// The music sheet: favorites and Sonos playlists, fetched once when it first opens
+type MusicItem = { id: string; name: string; service?: string }
+const musicDlg = ref<HTMLDialogElement>()
+const musicFor = ref<Group | null>(null)
+const musicPick = ref('')
+const musicError = ref('')
+const musicLoading = ref(false)
+const musicLoaded = ref(false)
+const favorites = ref<MusicItem[]>([])
+const playlists = ref<MusicItem[]>([])
+const musicItems = computed(() => [...favorites.value, ...playlists.value])
+async function loadMusicList() {
+  if (musicLoaded.value || musicLoading.value) return
+  musicLoading.value = true
+  try {
+    const households = await api<Array<{ favorites: MusicItem[]; playlists: MusicItem[] }>>('/api/sonos/music')
+    favorites.value = households[0]?.favorites ?? []
+    playlists.value = households[0]?.playlists ?? []
+    musicLoaded.value = true
+  } catch (e: any) {
+    musicError.value = whyNot(e)
+  } finally {
+    musicLoading.value = false
+  }
+}
+function pickFor(g: Group) {
+  musicFor.value = g
+  musicPick.value = ''
+  musicError.value = ''
+  nextTick(() => musicDlg.value?.showModal())
+  loadMusicList()
+}
+async function startMusic() {
+  if (!musicFor.value || !musicPick.value) return
+  const i = musicPick.value.indexOf(':')
+  busy.value = 'music'
+  musicError.value = ''
+  try {
+    const source = { kind: musicPick.value.slice(0, i), id: musicPick.value.slice(i + 1) }
+    groups.value = await api<Group[]>('/api/sonos/groups', { method: 'POST', body: { groupId: musicFor.value.id, source } })
+    haptic('success')
+    musicDlg.value?.close()
+  } catch (e: any) {
+    musicError.value = whyNot(e)
+    haptic('error')
   } finally {
     busy.value = null
   }
@@ -232,6 +310,9 @@ onMounted(load)
 .members svg { width: 18px; height: 18px; }
 
 .now { display: flex; align-items: center; gap: 14px; }
+button.pick-music { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 0; border: 0; border-radius: 12px; background: none; text-align: left; color: inherit; font: inherit; }
+button.pick-music:hover { background: none; }
+button.pick-music:active { transform: scale(0.985); }
 .cover {
   flex: none; width: 64px; height: 64px; border-radius: 12px; overflow: hidden; background: var(--surface-2);
   display: grid; place-items: center; color: var(--text-2); box-shadow: 0 6px 16px -10px rgba(0, 0, 0, 0.6);
@@ -285,6 +366,7 @@ onMounted(load)
 form { padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); }
 h2 { font-size: 19px; font-weight: 700; margin: 0 0 6px; outline: none; }
 .pick { background: var(--surface-2); margin: 14px 0 0; }
+form select { margin-top: 8px; }
 .pick label.list-row { cursor: pointer; }
 .stack { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .check { width: 22px; height: 22px; accent-color: var(--cta); flex: none; }
