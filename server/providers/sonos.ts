@@ -201,17 +201,25 @@ export interface SonosGroupRaw {
   coordinatorId?: string
   playbackState?: SonosPlaybackState | string
   playerIds?: string[]
+  /** The names of its speakers, coordinator first, from the same answer */
+  playerNames?: string[]
 }
 
-/** The household's groups right now, each with its players and whether it plays */
+/** The household's groups right now, each with its players (and their names) and whether it plays */
 export async function sonosGroupsOf(auth: SonosAuth, householdId: string): Promise<SonosGroupRaw[]> {
-  const r = await call<{ groups?: SonosGroupRaw[] }>('GET', `/households/${encodeURIComponent(householdId)}/groups`, auth)
-  return (r.groups ?? []).filter((g) => g?.id)
+  const r = await call<{ groups?: SonosGroupRaw[]; players?: Array<{ id?: string; name?: string }> }>('GET', `/households/${encodeURIComponent(householdId)}/groups`, auth)
+  const names = new Map((r.players ?? []).filter((p) => p?.id).map((p) => [String(p.id), String(p.name ?? '').trim()]))
+  return (r.groups ?? [])
+    .filter((g) => g?.id)
+    .map((g) => {
+      const ids = [...(g.playerIds ?? [])].sort((a, b) => Number(b === g.coordinatorId) - Number(a === g.coordinatorId))
+      return { ...g, playerNames: ids.map((id) => names.get(id)).filter((n): n is string => !!n) }
+    })
 }
 
 /** The track (and artist) or station a group plays, for Home's line; null when Sonos says nothing useful */
 export async function sonosNowPlaying(auth: SonosAuth, groupId: string): Promise<string | null> {
-  const r = await call<{ container?: { name?: string }; currentItem?: { track?: { name?: string; artist?: { name?: string } } }; streamInfo?: string }>(
+  const r = await call<{ container?: { name?: string; type?: string }; currentItem?: { track?: { name?: string; artist?: { name?: string } } }; streamInfo?: string }>(
     'GET',
     `/groups/${encodeURIComponent(groupId)}/playbackMetadata`,
     auth,
@@ -219,7 +227,10 @@ export async function sonosNowPlaying(auth: SonosAuth, groupId: string): Promise
   const track = String(r.currentItem?.track?.name ?? '').trim()
   const artist = String(r.currentItem?.track?.artist?.name ?? '').trim()
   if (track) return artist ? `${track} · ${artist}` : track
-  return String(r.container?.name ?? '').trim() || null
+  // TV on the soundbar comes in as line-in with no track and often no name
+  const type = String(r.container?.type ?? '')
+  if (type.startsWith('linein.homeTheater')) return 'TV'
+  return String(r.container?.name ?? '').trim() || (type.startsWith('linein') ? 'Line-in' : null)
 }
 
 /** Pause or carry on with what the group has loaded */

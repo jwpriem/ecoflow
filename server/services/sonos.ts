@@ -454,10 +454,22 @@ export async function playNow(db: Db, site: Site, key: string, body: { source?: 
   return { outcome: 'played', source: found.source, volume }
 }
 
+/** One group on Home: a speaker on its own, or speakers grouped together */
+export interface MusicGroupNow {
+  id: string
+  /** Its speakers' names, coordinator first: "Woonkamer" or "Woonkamer + Keuken" */
+  name: string
+  state: MusicState
+  /** Track · artist, the station or playlist, or TV; null when Sonos says nothing useful */
+  title: string | null
+}
+
 export interface MusicNow {
   state: MusicState
   /** Track · artist, or the station or playlist, of the group that plays or is paused */
   title: string | null
+  /** Each group on the morning speakers that plays or is paused, playing first: more than one when they are not grouped */
+  groups: MusicGroupNow[]
 }
 
 /** The morning speakers' groups now; every group of the household when no speakers are picked */
@@ -467,31 +479,49 @@ async function ourGroups(auth: SonosAuth, s: MorningSettings) {
   return musicGroups(await sonosGroupsOf(auth, householdId), s.players.map((p) => p.id))
 }
 
-/** Is something playing on the morning speakers, for Home's music line with its pause button */
+/** What each playing or paused group plays, with its titles asked of Sonos side by side */
+async function groupsNow(auth: SonosAuth, s: MorningSettings): Promise<MusicNow> {
+  const active = (await ourGroups(auth, s)).filter((g) => g.state !== 'idle')
+  const groups = await Promise.all(
+    active.map(async (g) => ({
+      id: g.id,
+      name: g.playerNames?.join(' + ') || g.name || 'Sonos',
+      state: g.state,
+      // The title is a nicety: without it the button still works
+      title: await sonosNowPlaying(auth, g.id).catch(() => null),
+    })),
+  )
+  const [top] = groups
+  return top ? { state: top.state, title: top.title, groups } : { state: 'idle', title: null, groups: [] }
+}
+
+/** Is something playing on the morning speakers, for Home's music lines with their pause buttons */
 export function musicNow(db: Db, site: Site, key: string): Promise<MusicNow> {
-  return withSonos(db, site, key, async (auth, sonos) => {
-    const [top] = await ourGroups(auth, morningSettings(sonos.meta))
-    if (!top || top.state === 'idle') return { state: 'idle', title: null }
-    // The title is a nicety: without it the button still works
-    const title = await sonosNowPlaying(auth, top.id).catch(() => null)
-    return { state: top.state, title }
-  })
+  return withSonos(db, site, key, (auth, sonos) => groupsNow(auth, morningSettings(sonos.meta)))
 }
 
 /**
- * Pause every group on the morning speakers that plays, or carry on with the ones that are paused. A group that can't
- * (TV on the soundbar, nothing loaded) makes Sonos answer an error, which the app shows.
+ * Pause every group on the morning speakers that plays, or carry on with the ones that are paused; with a group ID,
+ * only that group (a speaker on its own, when they are not grouped). A group that can't (nothing loaded) makes Sonos
+ * answer an error, which the app shows. Answers with the groups as they are after it.
  */
-export function musicPlayback(db: Db, site: Site, key: string, action: unknown): Promise<MusicNow> {
+export function musicPlayback(db: Db, site: Site, key: string, action: unknown, groupId?: unknown): Promise<MusicNow> {
   if (action !== 'pause' && action !== 'play') throw createError({ statusCode: 400, statusMessage: 'Unknown action' })
+  if (groupId !== undefined && groupId !== null && (typeof groupId !== 'string' || !groupId || groupId.length > 200))
+    throw createError({ statusCode: 400, statusMessage: 'Unknown group' })
   return withSonos(db, site, key, async (auth, sonos): Promise<MusicNow> => {
-    const groups = await ourGroups(auth, morningSettings(sonos.meta))
+    const s = morningSettings(sonos.meta)
+    const now = await groupsNow(auth, s)
     const from: MusicState = action === 'pause' ? 'playing' : 'paused'
-    const todo = groups.filter((g) => g.state === from)
-    // Nothing to do: say what it is now, so Home catches up
-    if (!todo.length) return { state: groups[0]?.state ?? 'idle', title: null }
+    // A group that is gone (regrouped since Home asked) does nothing: the answer shows the groups as they are now
+    const todo = now.groups.filter((g) => g.state === from && (!groupId || g.id === groupId))
+    if (!todo.length) return now
     await Promise.all(todo.map((g) => sonosPlayback(auth, g.id, action)))
-    return { state: action === 'pause' ? 'paused' : 'playing', title: null }
+    const to: MusicState = action === 'pause' ? 'paused' : 'playing'
+    const groups = now.groups.map((g) => (todo.includes(g) ? { ...g, state: to } : g))
+    const rank: Record<MusicState, number> = { playing: 0, paused: 1, idle: 2 }
+    groups.sort((a, b) => rank[a.state] - rank[b.state])
+    return { state: groups[0]!.state, title: groups[0]!.title, groups }
   }).catch(sonosHttpError)
 }
 

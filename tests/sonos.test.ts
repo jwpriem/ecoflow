@@ -316,6 +316,36 @@ describe('pause and carry on from Home', () => {
     expect(calls[2]).toMatchObject({ method: 'POST', url: expect.stringMatching(/\/groups\/RINCON_BEAM%3A12\/playback\/pause$/) })
   })
 
+  it('names each group by its speakers, coordinator first', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            groups: [
+              { id: 'G_TV', coordinatorId: 'RINCON_BEAM', playbackState: 'PLAYBACK_STATE_PLAYING', playerIds: ['RINCON_BEAM'] },
+              { id: 'G_TWO', coordinatorId: 'RINCON_MOVE', playbackState: 'PLAYBACK_STATE_PLAYING', playerIds: ['RINCON_KITCHEN', 'RINCON_MOVE'] },
+            ],
+            players: [
+              { id: 'RINCON_BEAM', name: 'Woonkamer' },
+              { id: 'RINCON_MOVE', name: 'Move' },
+              { id: 'RINCON_KITCHEN', name: 'Keuken' },
+            ],
+          }),
+          { status: 200 },
+        ),
+      ),
+    )
+    expect((await sonosGroupsOf(auth, 'HH1')).map((g) => g.playerNames)).toEqual([['Woonkamer'], ['Move', 'Keuken']])
+  })
+
+  it('calls TV on the soundbar TV', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ container: { type: 'linein.homeTheater.hdmi' } }), { status: 200 })))
+    expect(await sonosNowPlaying(auth, 'G1')).toBe('TV')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ container: { type: 'linein' } }), { status: 200 })))
+    expect(await sonosNowPlaying(auth, 'G1')).toBe('Line-in')
+  })
+
   it('shows the station when there is no track', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ container: { name: 'Radio 1' } }), { status: 200 })))
     expect(await sonosNowPlaying(auth, 'G1')).toBe('Radio 1')
