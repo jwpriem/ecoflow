@@ -37,9 +37,11 @@ function canonicalQuery(search: string): string {
     .join('&')
 }
 
-/** GMT date in the format the gateway expects, e.g. "Mon, 25 Oct 2026 11:50:00 GMT". */
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+/** GMT date as the EU app sends it, with the full weekday: e.g. "Sunday, 25 Oct 2026 11:50:00 GMT". */
 export function gmtDate(now = new Date()): string {
-  return now.toUTCString()
+  return `${WEEKDAYS[now.getUTCDay()]}, ${now.toUTCString().slice(5)}`
 }
 
 /** Headers for an HMAC-signed request (login / user-center flow). */
