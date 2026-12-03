@@ -271,9 +271,10 @@ export async function zeekrLogin(creds: ZeekrCredentials): Promise<ZeekrSession>
   await hmacCall(creds, authToken, 'POST', `${appServerHost}${PROTOCOL_PATH}`, { country: creds.countryCode || 'NL' }).catch(() => undefined)
   await hmacCall(creds, authToken, 'GET', `${appServerHost}${INBOX_PATH}`).catch(() => undefined)
 
-  // Not yet seen from the EU app: try its client id first, then the one the global app used
-  let tsp = await hmacCall(creds, authToken, 'GET', `${userCenterHost}${TSPCODE_PATH}?tspClientId=${EU_APP.clientId}`)
-  if (!tsp.data?.code) tsp = await hmacCall(creds, authToken, 'GET', `${userCenterHost}${TSPCODE_PATH}?tspClientId=${CLIENT_ID}`)
+  // The TSP side checks the code against its own client (the id that always worked); the EU app's id only as fallback.
+  // With the EU id first, the bearer login answered 015026 "calling user-center-user-service failed" (3 Dec 2026).
+  let tsp = await hmacCall(creds, authToken, 'GET', `${userCenterHost}${TSPCODE_PATH}?tspClientId=${CLIENT_ID}`)
+  if (!tsp.data?.code) tsp = await hmacCall(creds, authToken, 'GET', `${userCenterHost}${TSPCODE_PATH}?tspClientId=${EU_APP.clientId}`)
   const tspCode = tsp.data?.code
   if (!tspCode) throw new ZeekrError(`Could not fetch the TSP code: ${zeekrRefusal(tsp)}`)
   await hmacCall(creds, authToken, 'GET', `${userCenterHost}${UPDATELANG_PATH}?language=en`).catch(() => undefined)
@@ -281,11 +282,12 @@ export async function zeekrLogin(creds: ZeekrCredentials): Promise<ZeekrSession>
   const bearerBody = {
     identifier: tspCode,
     identityType: 10,
-    loginDeviceId: 'google-sdk_gphone64_x86_64-36-16',
+    // Like device-name: the user center refuses the x86 emulator, and the bearer login passes these on to it
+    loginDeviceId: 'google-Pixel 7-36-16',
     loginDeviceJgId: '',
     loginDeviceType: 1,
     loginPhoneBrand: 'google',
-    loginPhoneModel: 'sdk_gphone64_x86_64',
+    loginPhoneModel: 'Pixel 7',
     loginSystem: 'Android',
   }
   const bearer = await appCall(creds, { bearerToken: '', deviceId, projectId }, 'POST', `${regionLoginServer}${BEARERLOGIN_PATH}`, bearerBody)
