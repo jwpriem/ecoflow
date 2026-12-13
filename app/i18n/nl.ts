@@ -3,7 +3,7 @@ import type { Messages } from './en'
 /** Nederlandse teksten, in dezelfde vorm als en.ts */
 export const nl: Messages = {
   account: { menu: 'Accountmenu', settings: 'Instellingen', logOut: 'Uitloggen' },
-  tabs: { home: 'Thuis', savings: 'Besparing', plan: 'Plan', cars: 'Auto', lights: 'Licht', security: 'Beveiliging', settings: 'Instellingen', main: 'Hoofdmenu' },
+  tabs: { home: 'Thuis', savings: 'Besparing', plan: 'Plan', cars: 'Auto', lights: 'Licht', security: 'Beveiliging', settings: 'Instellingen', main: 'Hoofdmenu', refreshing: 'Bijwerken…' },
   cars: {
     title: 'Auto',
     what: 'je auto’s',

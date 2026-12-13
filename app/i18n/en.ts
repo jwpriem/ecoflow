@@ -4,7 +4,7 @@
  */
 export const en = {
   account: { menu: 'Account menu', settings: 'Settings', logOut: 'Log out' },
-  tabs: { home: 'Home', savings: 'Savings', plan: 'Plan', cars: 'Cars', lights: 'Lights', security: 'Security', settings: 'Settings', main: 'Main' },
+  tabs: { home: 'Home', savings: 'Savings', plan: 'Plan', cars: 'Cars', lights: 'Lights', security: 'Security', settings: 'Settings', main: 'Main', refreshing: 'Refreshing…' },
   cars: {
     title: 'Cars',
     what: 'your cars',

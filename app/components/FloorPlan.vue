@@ -1,6 +1,6 @@
 <template>
   <div>
-    <div ref="box" class="plan" :class="{ editing, night: sky === 'night', raster: !isSvg }" :style="{ aspectRatio: ratio }">
+    <div ref="box" class="plan" data-no-tab-swipe :class="{ editing, night: sky === 'night', raster: !isSvg }" :style="{ aspectRatio: ratio }">
       <img v-if="floor.plan" :src="floor.plan" alt="" draggable="false" @load="onLoad" />
       <div v-else class="no-plan">{{ m.lights.plan.noPlan }}</div>
       <p v-if="floor.plan && !editing && !pins.length && local.length" class="layer-empty">{{ rooms ? m.lights.plan.noRooms : m.lights.plan.noLamps }}</p>

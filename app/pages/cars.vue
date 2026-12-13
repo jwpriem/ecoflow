@@ -210,6 +210,8 @@ async function retryLoad() {
   busy.value = ''
 }
 
+usePullRefresh(() => Promise.all([safeLoad(), loadPlans(), loadRewards()]))
+
 let timer: ReturnType<typeof setInterval>
 let planTimer: ReturnType<typeof setInterval>
 onMounted(async () => {

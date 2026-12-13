@@ -1,5 +1,5 @@
 <template>
-  <div ref="wrap" class="strip" :class="{ drawn }" @pointermove="hover" @pointerleave="tip = null" @pointerdown="hover">
+  <div ref="wrap" class="strip" data-no-tab-swipe :class="{ drawn }" @pointermove="hover" @pointerleave="tip = null" @pointerdown="hover">
     <svg v-if="w" :width="w" :height="H" role="img" :aria-label="aria">
       <!-- charge level: last 12 h solid, the plan's projection dotted -->
       <g class="level">

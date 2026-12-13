@@ -378,6 +378,8 @@ async function retryLoad() {
   busy.value = false
 }
 
+usePullRefresh(() => Promise.all([safeLoad(), loadScenes()]))
+
 // Follow changes made elsewhere (the Hue app, a switch on the wall), but not right after a change here
 let timer: ReturnType<typeof setInterval>
 onMounted(() => {

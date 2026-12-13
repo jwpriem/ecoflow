@@ -595,6 +595,12 @@ const detail = computed(() => {
   return parts.join(' ')
 })
 
+// Pull down to refresh: everything on Home, the lamps, aircos and dryers too (they normally wait a while)
+usePullRefresh(async () => {
+  lightsAt = aircoAt = dryersAt = 0
+  await load()
+})
+
 let timer: ReturnType<typeof setInterval>
 onMounted(() => {
   load()
