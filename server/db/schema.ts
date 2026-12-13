@@ -285,6 +285,8 @@ export const dryerCycles = pgTable(
     endedAt: ts('ended_at').notNull(),
     program: text('program'),
     kwh: doublePrecision('kwh'),
+    /** The average all-in grid price over the run (€/kWh), weighed by the minutes in each price slot */
+    price: doublePrecision('price'),
     /** Ran to its end, or stopped halfway */
     completed: boolean('completed').notNull().default(true),
   },

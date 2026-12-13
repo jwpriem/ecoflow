@@ -298,7 +298,7 @@ export const en = {
       finished: 'Done',
       idle: 'Off',
       planned: (t: string) => `Starts at ${t}, at the cheapest moment`,
-      last: (kwh: string, when: string) => `Last run ${when}, ${kwh} kWh`,
+      last: (kwh: string, when: string, cost: string | null = null) => `Last run ${when}, ${kwh} kWh${cost ? ` (${cost})` : ''}`,
       lastNoKwh: (when: string) => `Last run ${when}`,
       waterbox: 'Water container full',
       filter: 'Clean the filter',
@@ -747,7 +747,8 @@ export const en = {
       cancel: 'Cancel',
       history: 'Last runs',
       historyEmpty: 'No runs yet: WattsWise books each run when it ends.',
-      cycle: (when: string, program: string, took: string, kwh: string | null) => [when, program, took, kwh ? `${kwh} kWh` : ''].filter(Boolean).join(' · '),
+      cycle: (when: string, program: string, took: string, kwh: string | null, cost: string | null = null) =>
+        [when, program, took, kwh ? `${kwh} kWh${cost ? ` (${cost})` : ''}` : ''].filter(Boolean).join(' · '),
       stopped: 'stopped',
       refresh: 'Refresh',
       foot: 'Experimental: WattsWise talks to the dryer through the ConnectLife cloud, the way the app does. That is unofficial and can stop working after an app update.',

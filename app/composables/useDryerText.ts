@@ -16,7 +16,7 @@ export interface DryerState {
   kwh: number | null
   access: 'none' | 'monitor' | 'control' | 'start'
 }
-export interface DryerCycle { startedAt: string; endedAt: string; program: string | null; kwh: number | null; completed: boolean }
+export interface DryerCycle { startedAt: string; endedAt: string; program: string | null; kwh: number | null; price: number | null; cost: number | null; completed: boolean }
 export interface DryerPlan { startAt: string; readyBy: string; minutes: number; avgPrice: number; nowPrice: number | null }
 export interface Dryer { id: string; name: string; online: boolean; state: DryerState | null; readAt: string | null; lastCycle: DryerCycle | null; plan?: DryerPlan | null }
 
@@ -71,7 +71,7 @@ export function useDryerText() {
     else if (t.plan) out = x.planned(when(t.plan.startAt, now))
     else if (t.lastCycle) {
       const w = when(t.lastCycle.endedAt, now)
-      out = t.lastCycle.kwh == null ? x.lastNoKwh(w) : x.last(num(t.lastCycle.kwh, 1), w)
+      out = t.lastCycle.kwh == null ? x.lastNoKwh(w) : x.last(num(t.lastCycle.kwh, 1), w, t.lastCycle.cost == null ? null : eur(t.lastCycle.cost))
     } else out = x.idle
     const w = warn(t)
     return w ? `${w} · ${out}` : out
