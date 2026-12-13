@@ -167,14 +167,15 @@ export function nestEventMessage(kind: 'chime' | 'person' | 'motion', camera: { 
 }
 
 /** The dryer is done: how long it took and what it used. Replaces an earlier one for the same dryer. */
-export function dryerDoneMessage(dryer: { id: string; name: string }, cycle: { startedAt: Date; endedAt: Date; kwh: number | null }): LocalizedPush {
+export function dryerDoneMessage(dryer: { id: string; name: string }, cycle: { startedAt: Date; endedAt: Date; kwh: number | null; price?: number | null }): LocalizedPush {
   return (l) => {
     const took = duration(cycle.endedAt.getTime() - cycle.startedAt.getTime(), l)
     const kwh = cycle.kwh == null || cycle.kwh < 0.05 ? null : l === 'nl' ? cycle.kwh.toFixed(1).replace('.', ',') : cycle.kwh.toFixed(1)
+    const cost = kwh && cycle.price != null ? ` (${eur(cycle.kwh! * cycle.price)})` : ''
     const body =
       l === 'nl'
-        ? `De was is droog na ${took}${kwh ? `, ${kwh} kWh gebruikt` : ''}. Haal hem eruit voor hij kreukt.`
-        : `The laundry is dry after ${took}${kwh ? `, ${kwh} kWh used` : ''}. Take it out before it creases.`
+        ? `De was is droog na ${took}${kwh ? `, ${kwh} kWh gebruikt${cost}` : ''}. Haal hem eruit voor hij kreukt.`
+        : `The laundry is dry after ${took}${kwh ? `, ${kwh} kWh used${cost}` : ''}. Take it out before it creases.`
     return { title: l === 'nl' ? `${dryer.name} is klaar` : `${dryer.name} is done`, body, url: '/', tag: `dryer-${dryer.id}` }
   }
 }

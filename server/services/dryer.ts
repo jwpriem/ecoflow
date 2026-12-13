@@ -5,6 +5,7 @@ import { dryerCycles, type sites } from '../db/schema'
 import {
   ACTION_VALUE,
   actionAllowed,
+  averagePrice,
   canControl,
   cheapestStart,
   DRYER_TYPES,
@@ -40,6 +41,10 @@ export interface DryerCycleOut {
   endedAt: string
   program: string | null
   kwh: number | null
+  /** The average grid price over the run (€/kWh) */
+  price: number | null
+  /** kWh times that price (€) */
+  cost: number | null
   completed: boolean
 }
 
@@ -104,14 +109,26 @@ async function withSession<T>(db: Db, integ: Integration, siteId: number, fn: (s
   }
 }
 
-const cycleOut = (r: typeof dryerCycles.$inferSelect): DryerCycleOut => ({
-  startedAt: r.startedAt.toISOString(),
-  endedAt: r.endedAt.toISOString(),
-  program: r.program,
+const cycleOut = (r: typeof dryerCycles.$inferSelect): DryerCycleOut => {
   // Runs booked before the counter fix can hold 0: that was the counter not moving, not a free run
-  kwh: r.kwh != null && r.kwh > 0 ? r.kwh : null,
-  completed: r.completed,
-})
+  const kwh = r.kwh != null && r.kwh > 0 ? r.kwh : null
+  return {
+    startedAt: r.startedAt.toISOString(),
+    endedAt: r.endedAt.toISOString(),
+    program: r.program,
+    kwh,
+    price: r.price,
+    cost: kwh != null && r.price != null ? Math.round(kwh * r.price * 100) / 100 : null,
+    completed: r.completed,
+  }
+}
+
+/** The average grid price over a run; null when a slot in it has no price */
+async function runPrice(db: Db, siteId: number, start: Date, end: Date): Promise<number | null> {
+  if (end <= start) return null
+  const slots = await getPrices(db, siteId, new Date(start.getTime() - 15 * 60_000), end)
+  return averagePrice(new Map(slots.map((s) => [s.slotStart.getTime(), s.total])), start.getTime(), (end.getTime() - start.getTime()) / 60_000)
+}
 
 /** The runs of the last weeks, newest first */
 export async function recentCycles(db: Db, siteId: number, limit = 20): Promise<(DryerCycleOut & { applianceId: string })[]> {
@@ -295,9 +312,10 @@ export async function recordDryers(db: Db, site: Site, key: string, now = new Da
     runs[d.id] = memory
     for (const e of events) {
       if (e.kind === 'finished') {
-        await db.insert(dryerCycles).values({ siteId: site.id, applianceId: d.id, ...e.cycle })
+        const price = await runPrice(db, site.id, e.cycle.startedAt, e.cycle.endedAt)
+        await db.insert(dryerCycles).values({ siteId: site.id, applianceId: d.id, ...e.cycle, price })
         booked++
-        if (e.cycle.completed) await notify(db, site.id, 'appliance', dryerDoneMessage(d, e.cycle))
+        if (e.cycle.completed) await notify(db, site.id, 'appliance', dryerDoneMessage(d, { ...e.cycle, price }))
       } else await notify(db, site.id, 'appliance', dryerWaterboxMessage(d))
     }
   }

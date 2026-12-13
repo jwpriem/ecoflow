@@ -55,7 +55,7 @@
         <p v-if="!cyclesOf(t).length" class="small muted">{{ x.historyEmpty }}</p>
         <ul v-else class="cycles">
           <li v-for="c in cyclesOf(t)" :key="c.endedAt" class="small">
-            {{ x.cycle(texts.when(c.endedAt), programName(c), texts.left(minutes(c)), c.kwh == null ? null : num(c.kwh, 2)) }}
+            {{ x.cycle(texts.when(c.endedAt), programName(c), texts.left(minutes(c)), c.kwh == null ? null : num(c.kwh, 2), c.cost == null ? null : eur(c.cost)) }}
           </li>
         </ul>
       </div>

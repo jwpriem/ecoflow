@@ -296,7 +296,7 @@ export const nl: Messages = {
       finished: 'Klaar',
       idle: 'Uit',
       planned: (t: string) => `Start om ${t}, op het goedkoopste moment`,
-      last: (kwh: string, when: string) => `Laatste beurt ${when}, ${kwh} kWh`,
+      last: (kwh: string, when: string, cost: string | null = null) => `Laatste beurt ${when}, ${kwh} kWh${cost ? ` (${cost})` : ''}`,
       lastNoKwh: (when: string) => `Laatste beurt ${when}`,
       waterbox: 'Waterbak vol',
       filter: 'Filter schoonmaken',
@@ -743,7 +743,8 @@ export const nl: Messages = {
       cancel: 'Annuleren',
       history: 'Laatste beurten',
       historyEmpty: 'Nog geen beurten: WattsWise boekt elke beurt als hij klaar is.',
-      cycle: (when: string, program: string, took: string, kwh: string | null) => [when, program, took, kwh ? `${kwh} kWh` : ''].filter(Boolean).join(' · '),
+      cycle: (when: string, program: string, took: string, kwh: string | null, cost: string | null = null) =>
+        [when, program, took, kwh ? `${kwh} kWh${cost ? ` (${cost})` : ''}` : ''].filter(Boolean).join(' · '),
       stopped: 'gestopt',
       refresh: 'Vernieuwen',
       foot: 'Experimenteel: WattsWise praat met de droger via de ConnectLife-cloud, zoals de app dat doet. Dat is onofficieel en kan na een update van de app ophouden met werken.',

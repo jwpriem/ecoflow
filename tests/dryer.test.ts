@@ -244,6 +244,13 @@ describe('the dryer job', () => {
     const db = await freshDb()
     const { site } = await createAccount(db, 'dryer@example.com', 'a-long-password')
     await saveIntegration(db, site.id, 'connectlife', { email: 'a@b.c', password: 'pw' }, {}, KEY)
+    // 0,20 the first hour, 0,30 the second: 0,25 on average over the run
+    await db.insert(prices).values(
+      Array.from({ length: 8 }, (_, i) => {
+        const total = i < 4 ? 0.2 : 0.3
+        return { siteId: site.id, slotStart: new Date(Date.parse('2026-11-29T14:00:00Z') + i * 15 * 60_000), energy: total, tax: 0, total, feedIn: 0, source: 'tibber' as const }
+      }),
+    )
     let status = props({ Electricit_consumption_decimal: '0' })
     vi.stubGlobal('fetch', async (url: string) => {
       if (url.endsWith('accounts.login')) return Response.json({ UID: 'U1', sessionInfo: { cookieValue: 'C' } })
@@ -259,9 +266,11 @@ describe('the dryer job', () => {
       expect(await recordDryers(db, site, KEY, new Date('2026-11-29T16:01:00Z'))).toEqual({ dryers: 1, booked: 0 })
       const rows = await db.select().from(dryerCycles)
       expect(rows).toMatchObject([{ siteId: site.id, applianceId: 'D1', program: 'cotton', kwh: 1.1, completed: true }])
+      expect(rows[0]!.price).toBeCloseTo(0.25)
       expect(notify).toHaveBeenCalledTimes(1)
-      const [, siteId, topic, msg] = notify.mock.calls[0] as unknown as [unknown, number, string, (l: 'nl') => { title: string }]
+      const [, siteId, topic, msg] = notify.mock.calls[0] as unknown as [unknown, number, string, (l: 'nl') => { title: string; body: string }]
       expect([siteId, topic, msg('nl').title]).toEqual([site.id, 'appliance', 'Droger is klaar'])
+      expect(msg('nl').body).toMatch(/1,1 kWh gebruikt \(€\s0,28\)/)
       const integ = await getIntegration(db, site.id, 'connectlife', KEY)
       expect(integ!.meta.dryers).toEqual([{ id: 'D1', puid: 'P1', name: 'Droger', type: '030', feature: '' }])
       expect(integ!.row.status).toBe('ok')
