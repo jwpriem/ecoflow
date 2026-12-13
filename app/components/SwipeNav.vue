@@ -22,6 +22,7 @@ const { m } = useLocale()
 const route = useRoute()
 const router = useRouter()
 const refresh = usePullRefresh()
+const swiping = useState('swiping', () => false)
 
 const EDGE = 24 // px from the left and right edge that stay with the system
 const pull = ref(0)
@@ -54,7 +55,7 @@ function movesSideways(target: Element): boolean {
 
 function onStart(e: TouchEvent) {
   mode = 'none'
-  if (e.touches.length !== 1 || busy.value) return
+  if (e.touches.length !== 1 || busy.value || swiping.value) return
   const target = e.target as Element | null
   // Anywhere on the page, also below a short one; not on the tab bar, the account menu or a sheet
   if (!target || !main() || !target.closest('.shell') || target.closest('nav.tabs, dialog')) return
@@ -96,7 +97,6 @@ function onMove(e: TouchEvent) {
     const target = tabSwipeTarget(props.tabs, route.path, dx)
     const x = target ? dx : dx / 4
     page.style.transform = `translateX(${x}px)`
-    page.style.opacity = String(1 - Math.min(0.5, Math.abs(x) / innerWidth))
     samples.push({ x: t.clientX, t: e.timeStamp })
     if (samples.length > 6) samples.shift()
   } else {
@@ -106,8 +106,8 @@ function onMove(e: TouchEvent) {
   }
 }
 
-function settle(page: HTMLElement) {
-  page.style.transition = reduced() ? 'none' : 'transform 280ms var(--ease-out), opacity 280ms var(--ease-out)'
+function settle(page: HTMLElement, transition = 'transform 280ms var(--ease-out), opacity 280ms var(--ease-out)') {
+  page.style.transition = reduced() ? 'none' : transition
   page.style.transform = ''
   page.style.opacity = ''
   setTimeout(() => {
@@ -132,19 +132,31 @@ async function onEnd(e: TouchEvent) {
     const target = tabSwipeTarget(props.tabs, route.path, dx)
     if (!target || e.type === 'touchcancel' || !tabSwipeCommits(dx, velocity, innerWidth)) return settle(page)
     const dir = dx < 0 ? -1 : 1
-    // Out the way the finger went; the next page comes in from the other side
-    if (!reduced()) {
-      page.style.transition = 'transform 160ms ease-in, opacity 160ms ease-in'
-      page.style.transform = `translateX(${dir * innerWidth * 0.5}px)`
-      page.style.opacity = '0'
-      await new Promise((r) => setTimeout(r, 160))
+    // Like turning a page: this one carries on out the way the finger went, the next one (kept alive, so already
+    // loaded once visited) slides in whole from the other side. No fade, no rising: swiping and the motion
+    // plugin's stagger are switched off for the move.
+    swiping.value = true
+    document.documentElement.setAttribute('data-swiping', '')
+    try {
+      if (!reduced()) {
+        page.style.transition = 'transform 170ms cubic-bezier(0.4, 0, 1, 1)'
+        page.style.transform = `translateX(${dir * innerWidth}px)`
+        page.style.opacity = ''
+        await new Promise((r) => setTimeout(r, 170))
+      }
+      await nextTick()
+      await router.push(target)
+      await nextTick()
+      page.style.transition = 'none'
+      page.style.transform = reduced() ? '' : `translateX(${-dir * innerWidth}px)`
+      page.style.opacity = ''
+      page.getBoundingClientRect()
+      settle(page, 'transform 300ms cubic-bezier(0.2, 0.8, 0.2, 1)')
+      await new Promise((r) => setTimeout(r, 320))
+    } finally {
+      swiping.value = false
+      document.documentElement.removeAttribute('data-swiping')
     }
-    await router.push(target)
-    page.style.transition = 'none'
-    page.style.transform = `translateX(${-dir * 48}px)`
-    page.style.opacity = '0'
-    page.getBoundingClientRect()
-    settle(page)
     return
   }
 

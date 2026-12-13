@@ -6,10 +6,15 @@ const handler = shallowRef<(() => Promise<unknown>) | null>(null)
 
 export function usePullRefresh(fn?: () => Promise<unknown>) {
   if (fn) {
-    onMounted(() => (handler.value = fn))
-    onBeforeUnmount(() => {
+    const on = () => (handler.value = fn)
+    const off = () => {
       if (handler.value === fn) handler.value = null
-    })
+    }
+    onMounted(on)
+    onBeforeUnmount(off)
+    // A kept-alive page comes and goes without mounting again
+    onActivated(on)
+    onDeactivated(off)
   }
   return handler
 }

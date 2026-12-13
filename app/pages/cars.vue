@@ -84,6 +84,8 @@
 </template>
 
 <script setup lang="ts">
+// A tab: kept alive between visits, so coming back (or swiping over) shows it as it was, already loaded
+definePageMeta({ keepalive: true })
 const api = useApi()
 const { m } = useLocale()
 const { carStatus } = useCarStatus()
@@ -212,21 +214,15 @@ async function retryLoad() {
 
 usePullRefresh(() => Promise.all([safeLoad(), loadPlans(), loadRewards()]))
 
-let timer: ReturnType<typeof setInterval>
-let planTimer: ReturnType<typeof setInterval>
+useActiveInterval(safeLoad, 60_000)
+useActiveInterval(() => {
+  loadPlans()
+  loadRewards()
+}, 5 * 60_000)
 onMounted(async () => {
-  timer = setInterval(safeLoad, 60_000)
-  planTimer = setInterval(() => {
-    loadPlans()
-    loadRewards()
-  }, 5 * 60_000)
   await safeLoad()
   loadPlans()
   loadRewards()
-})
-onBeforeUnmount(() => {
-  clearInterval(timer)
-  clearInterval(planTimer)
 })
 </script>
 

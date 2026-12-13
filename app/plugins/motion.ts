@@ -27,7 +27,8 @@ function reduced() {
 }
 
 function rise(children: Element[], start: number) {
-  if (reduced()) return
+  // A page swiped in (components/SwipeNav.vue) slides in whole: nothing rises on top of that
+  if (reduced() || document.documentElement.hasAttribute('data-swiping')) return
   let i = start
   for (const el of children) {
     if (!(el instanceof HTMLElement) || el.hasAttribute('data-stagger') || el.querySelector('[data-stagger]')) continue

@@ -124,6 +124,8 @@
 </template>
 
 <script setup lang="ts">
+// A tab: kept alive between visits, so coming back (or swiping over) shows it as it was, already loaded
+definePageMeta({ keepalive: true })
 import type { LightChange, SheetTarget } from '~/components/LightSheet.vue'
 import type { Scene } from '~/components/SceneChips.vue'
 
@@ -381,21 +383,19 @@ async function retryLoad() {
 usePullRefresh(() => Promise.all([safeLoad(), loadScenes()]))
 
 // Follow changes made elsewhere (the Hue app, a switch on the wall), but not right after a change here
-let timer: ReturnType<typeof setInterval>
 onMounted(() => {
   safeLoad()
   loadFloors().catch(() => undefined)
   loadScenes()
-  let round = 0
-  timer = setInterval(() => {
-    if (document.visibilityState !== 'visible' || Date.now() - lastTouch <= 5000 || editing.value || arranging.value) return
-    safeLoad()
-    // Scenes every five minutes
-    if (++round % 30 === 0) loadScenes()
-  }, 10_000)
 })
+let round = 0
+useActiveInterval(() => {
+  if (document.visibilityState !== 'visible' || Date.now() - lastTouch <= 5000 || editing.value || arranging.value) return
+  safeLoad()
+  // Scenes every five minutes
+  if (++round % 30 === 0) loadScenes()
+}, 10_000)
 onBeforeUnmount(() => {
-  clearInterval(timer)
   sceneTimers.forEach(clearTimeout)
   for (const s of pending.values()) clearTimeout(s.timer)
 })

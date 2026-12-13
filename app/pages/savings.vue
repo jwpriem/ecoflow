@@ -256,6 +256,8 @@
 </template>
 
 <script setup lang="ts">
+// A tab: kept alive between visits, so coming back (or swiping over) shows it as it was, already loaded
+definePageMeta({ keepalive: true })
 import type { SolarCount } from '~/composables/useSolarCount'
 import type { Range, Span } from '~/utils/savingsPeriod'
 

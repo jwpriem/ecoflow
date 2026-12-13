@@ -291,6 +291,13 @@ onMounted(() => {
   document.addEventListener('visibilitychange', onVisibility)
   if (props.autostart && props.camera.live && document.visibilityState === 'visible') void start()
 })
+// The Security page is kept alive between visits: leaving it is like hiding it
+onDeactivated(() => {
+  if (phase.value === 'live' || phase.value === 'connecting') stop('paused')
+})
+onActivated(() => {
+  if (phase.value === 'paused' && props.autostart && document.visibilityState === 'visible') void start()
+})
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVisibility)
   teardown()

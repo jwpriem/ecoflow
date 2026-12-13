@@ -2,7 +2,7 @@
   <!-- The public website (pages/(site)) brings its own header and footer -->
   <NuxtPage v-if="isSite" />
   <div v-else class="shell" :class="{ authed: tabsOn }">
-    <main v-stagger><OfflineNotice /><DemoBanner v-if="loggedIn" /><VerifyBanner v-if="loggedIn" /><ConsentBanner v-if="loggedIn" /><NuxtPage :transition="{ name: 'page', mode: 'out-in' }" /></main>
+    <main v-stagger><OfflineNotice /><DemoBanner v-if="loggedIn" /><VerifyBanner v-if="loggedIn" /><ConsentBanner v-if="loggedIn" /><NuxtPage :transition="{ name: swiping ? 'swipe' : 'page', mode: 'out-in' }" /></main>
     <nav v-if="tabsOn" class="tabs" :aria-label="m.tabs.main" :style="{ '--tabs': tabs.length }">
       <!-- On a large screen the tab bar is a rail: logo on top, the batteries at the foot -->
       <NuxtLink to="/app" class="rail-only rail-logo" aria-hidden="true" tabindex="-1">
@@ -26,6 +26,9 @@ const { locale, m } = useLocale()
 const sky = useState<'day' | 'night'>('sky', () => 'day')
 const route = useRoute()
 const isSite = computed(() => !!route.meta.site)
+// A swipe to another tab moves the pages itself (components/SwipeNav.vue), without the usual fade: the 'swipe'
+// transition has no CSS, so it is instant. (Not transition=false: that rebuilds the tree and loses the kept-alive pages.)
+const swiping = useState('swiping', () => false)
 // The website pages set their own language, from the URL
 useHead({ htmlAttrs: { lang: () => (isSite.value ? undefined : locale.value) } })
 const ALL_TABS = [
