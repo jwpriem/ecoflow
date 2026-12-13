@@ -75,6 +75,8 @@ async function retryLoad() {
   await safeLoad()
   busy.value = false
 }
+usePullRefresh(safeLoad)
+
 // From a notification (/security?live=<camera>): bring that camera into view
 onMounted(async () => {
   await safeLoad()

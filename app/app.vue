@@ -16,6 +16,7 @@
       <RailNow />
     </nav>
     <UserMenu v-if="tabsOn" />
+    <SwipeNav v-if="tabsOn" :tabs="tabs.map((t) => t.to)" />
   </div>
 </template>
 

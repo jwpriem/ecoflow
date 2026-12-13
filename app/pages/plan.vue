@@ -291,6 +291,8 @@ async function startOverride() {
 }
 const endOverride = () => send({ clear: true }, m.value.plan.overrideEnded)
 
+usePullRefresh(() => load())
+
 let tick: ReturnType<typeof setInterval>
 onMounted(() => {
   load()

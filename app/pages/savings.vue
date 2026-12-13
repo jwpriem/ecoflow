@@ -289,6 +289,8 @@ function move(n: number) {
   range.value = shiftRange(range.value, n)
 }
 
+usePullRefresh(() => load())
+
 async function load() {
   const r = range.value
   now.value = new Date()
