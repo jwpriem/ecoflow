@@ -170,7 +170,7 @@ export function nestEventMessage(kind: 'chime' | 'person' | 'motion', camera: { 
 export function dryerDoneMessage(dryer: { id: string; name: string }, cycle: { startedAt: Date; endedAt: Date; kwh: number | null }): LocalizedPush {
   return (l) => {
     const took = duration(cycle.endedAt.getTime() - cycle.startedAt.getTime(), l)
-    const kwh = cycle.kwh == null ? null : l === 'nl' ? cycle.kwh.toFixed(1).replace('.', ',') : cycle.kwh.toFixed(1)
+    const kwh = cycle.kwh == null || cycle.kwh < 0.05 ? null : l === 'nl' ? cycle.kwh.toFixed(1).replace('.', ',') : cycle.kwh.toFixed(1)
     const body =
       l === 'nl'
         ? `De was is droog na ${took}${kwh ? `, ${kwh} kWh gebruikt` : ''}. Haal hem eruit voor hij kreukt.`

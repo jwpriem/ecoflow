@@ -110,6 +110,8 @@ export interface DryerRun {
   program: string | null
   /** The lowest counter reading during the run */
   kwhMin: number | null
+  /** The highest counter reading during the run (absent in runs kept before it was added) */
+  kwhMax?: number | null
 }
 
 /** What the job keeps per dryer between readings */
@@ -134,15 +136,19 @@ export const MAX_RUN_MS = 8 * 3_600_000
 
 /**
  * The energy of a run. Whether the dryer's counter is per program or runs up over its lifetime differs per
- * model, so the run keeps the lowest reading: a per-program counter starts from 0, a lifetime counter from where
- * it stood. Either way the end minus that is the run's energy.
+ * model, so the run keeps the lowest and the highest reading: a per-program counter starts from 0, a lifetime
+ * counter from where it stood. A per-program counter can already be back at 0 in the reading that ends the run,
+ * so the end is the highest of that reading and what the run saw before it. Null when the counter told nothing:
+ * a run that dried used energy, so 0 is a counter that did not move, not a free run.
  */
 export function cycleKwh(run: DryerRun, end: number | null): number | null {
-  if (end == null) return null
-  const kwh = run.kwhMin != null && run.kwhMin <= end ? end - run.kwhMin : end
+  const seen = [end, run.kwhMax ?? null].filter((n): n is number => n != null)
+  if (!seen.length) return null
+  const top = Math.max(...seen)
+  const kwh = run.kwhMin != null && run.kwhMin <= top ? top - run.kwhMin : top
   // Rounded to the counter's hundredths; a heat pump dryer uses 1-3 kWh, anything above 10 is a misread
   const out = Math.round(kwh * 100) / 100
-  return out >= 0 && out <= 10 ? out : null
+  return out > 0 && out <= 10 ? out : null
 }
 
 /**
@@ -157,10 +163,16 @@ export function dryerStep(prev: DryerMemory | undefined, state: DryerState | nul
   if (memory.run && now.getTime() - Date.parse(memory.run.startedAt) > MAX_RUN_MS) memory.run = null
 
   if (isDrying(state)) {
-    if (!memory.run) memory.run = { startedAt: now.toISOString(), program: state.program, kwhMin: state.kwh }
+    if (!memory.run) memory.run = { startedAt: now.toISOString(), program: state.program, kwhMin: state.kwh, kwhMax: state.kwh }
     else {
-      const min = memory.run.kwhMin
-      memory.run = { ...memory.run, program: memory.run.program ?? state.program, kwhMin: state.kwh == null ? min : min == null ? state.kwh : Math.min(min, state.kwh) }
+      const { kwhMin: min, kwhMax: max = null } = memory.run
+      const k = state.kwh
+      memory.run = {
+        ...memory.run,
+        program: memory.run.program ?? state.program,
+        kwhMin: k == null ? min : min == null ? k : Math.min(min, k),
+        kwhMax: k == null ? max : max == null ? k : Math.max(max, k),
+      }
     }
   } else if (memory.run) {
     const run = memory.run

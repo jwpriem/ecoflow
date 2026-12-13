@@ -108,7 +108,8 @@ const cycleOut = (r: typeof dryerCycles.$inferSelect): DryerCycleOut => ({
   startedAt: r.startedAt.toISOString(),
   endedAt: r.endedAt.toISOString(),
   program: r.program,
-  kwh: r.kwh,
+  // Runs booked before the counter fix can hold 0: that was the counter not moving, not a free run
+  kwh: r.kwh != null && r.kwh > 0 ? r.kwh : null,
   completed: r.completed,
 })
 

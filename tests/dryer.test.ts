@@ -178,6 +178,31 @@ describe('following a run', () => {
     expect(cycleKwh({ startedAt: '', program: null, kwhMin: 0 }, 55)).toBeNull()
   })
 
+  it('a per-program counter already back at 0 when the run ends: the highest reading of the run', () => {
+    expect(cycleKwh({ startedAt: '', program: null, kwhMin: 0, kwhMax: 1.42 }, 0)).toBe(1.42)
+    expect(cycleKwh({ startedAt: '', program: null, kwhMin: 0, kwhMax: 1.42 }, null)).toBe(1.42)
+  })
+
+  it('a counter that never moved gives no energy instead of 0', () => {
+    expect(cycleKwh({ startedAt: '', program: null, kwhMin: 0, kwhMax: 0 }, 0)).toBeNull()
+    expect(cycleKwh({ startedAt: '', program: null, kwhMin: 412.4, kwhMax: 412.4 }, 412.4)).toBeNull()
+  })
+
+  it('books the energy also when the counter resets in the reading that ends the run', () => {
+    let mem: DryerMemory | undefined
+    const steps = [
+      st({ Electricit_consumption_decimal: '0' }),
+      st({ Electricit_consumption_int: '1', Electricit_consumption_decimal: '10' }),
+      st({ Current_program_phase: '4', Selected_program_remaining_time_in_minutes: '0', Electricit_consumption_decimal: '0' }),
+    ]
+    const events = steps.flatMap((s, i) => {
+      const r = dryerStep(mem, s, at(i * 30))
+      mem = r.memory
+      return r.events
+    })
+    expect(events).toMatchObject([{ kind: 'finished', cycle: { kwh: 1.1, completed: true } }])
+  })
+
   it('a run stopped halfway is booked but not completed', () => {
     const start = dryerStep(undefined, st({}), at(0)).memory
     const { events } = dryerStep(start, st({ machine_status: '1', Current_program_phase: '0', Selected_program_remaining_time_in_minutes: '40' }), at(20))
@@ -203,6 +228,11 @@ describe('dryer notifications', () => {
     expect(msg('nl')).toMatchObject({ title: 'Droger is klaar', body: 'De was is droog na 3 uur, 1,4 kWh gebruikt. Haal hem eruit voor hij kreukt.', tag: 'dryer-D1' })
     expect(msg('en').title).toBe('Droger is done')
     expect(dryerWaterboxMessage({ id: 'D1', name: 'Droger' })('nl').title).toBe('Waterbak van Droger is vol')
+  })
+
+  it('leaves the energy out rather than claim 0,0 kWh', () => {
+    const msg = dryerDoneMessage({ id: 'D1', name: 'Droger' }, { startedAt: at0(), endedAt: new Date(at0().getTime() + 150 * 60_000), kwh: 0 })
+    expect(msg('nl').body).toBe('De was is droog na 3 uur. Haal hem eruit voor hij kreukt.')
   })
 })
 function at0() {
