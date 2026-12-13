@@ -226,6 +226,8 @@
 </template>
 
 <script setup lang="ts">
+// A tab: kept alive between visits, so coming back (or swiping over) shows it as it was, already loaded
+definePageMeta({ keepalive: true })
 import type { StripRange } from '~/components/DayStrip.vue'
 const api = useApi()
 // Shared with the rail, which shows the batteries on the other pages
@@ -601,15 +603,9 @@ usePullRefresh(async () => {
   await load()
 })
 
-let timer: ReturnType<typeof setInterval>
-onMounted(() => {
-  load()
-  timer = setInterval(load, 30_000)
-})
-onBeforeUnmount(() => {
-  clearInterval(timer)
-  clearTimeout(offTimer)
-})
+onMounted(load)
+useActiveInterval(load, 30_000)
+onBeforeUnmount(() => clearTimeout(offTimer))
 </script>
 
 <style scoped>

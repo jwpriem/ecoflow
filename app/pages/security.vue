@@ -46,6 +46,8 @@
 </template>
 
 <script setup lang="ts">
+// A tab: kept alive between visits, so coming back (or swiping over) shows it as it was, already loaded
+definePageMeta({ keepalive: true })
 import type { Camera } from '~/components/CameraLive.vue'
 
 type State = { connected: boolean; signedIn: boolean; cameras: Camera[]; lastRing?: { at: string; cameraId: string; name: string | null } | null; chime?: boolean }
