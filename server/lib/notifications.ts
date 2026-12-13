@@ -85,6 +85,21 @@ export function departureAskMessage(carName: string, carId: number): LocalizedPu
       : { title: `${carName} is plugged in`, body: 'When do you need to leave? Tap to set the departure time in Tibber.', url: `/cars?departure=${carId}`, tag: `departure-${carId}` }
 }
 
+/** The climate for a departure could not start: the car refused it, or the battery was too low to spend on it */
+export function climateProblemMessage(carName: string, time: string, why: 'failed' | 'battery', error?: string): LocalizedPush {
+  return (l) => {
+    const text =
+      why === 'battery'
+        ? l === 'nl'
+          ? { title: `${carName} niet voorverwarmd`, body: `De accu is te leeg om voor vertrek ${time} te klimatiseren zonder lader.` }
+          : { title: `${carName} not preconditioned`, body: `The battery is too low to precondition for ${time} off the charger.` }
+        : l === 'nl'
+          ? { title: `${carName} niet voorverwarmd`, body: `Klimatiseren voor vertrek ${time} lukte niet${error ? `: ${error}` : '.'}`.slice(0, 200) }
+          : { title: `${carName} not preconditioned`, body: `Could not start the climate for ${time}${error ? `: ${error}` : '.'}`.slice(0, 200) }
+    return { ...text, url: '/cars', tag: `climate-${carName}` }
+  }
+}
+
 export function integrationErrorMessage(provider: string, error: string): LocalizedPush {
   return (l) => {
     const name = PROVIDER_NAME[provider]?.[l] ?? provider

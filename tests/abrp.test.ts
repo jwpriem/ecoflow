@@ -95,6 +95,7 @@ describe('extra Zeekr fields', () => {
       altitudeM: 3,
       extTempC: null,
       cabinTempC: 21.5,
+      climateOn: null,
       tyresKpa: { fl: 250, fr: 252, rl: 248, rr: 249 },
     })
   })

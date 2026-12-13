@@ -2,6 +2,7 @@ import { and, asc, eq } from 'drizzle-orm'
 import { integrations, vehicles } from '../../db/schema'
 import { assertExperimental } from '../../services/experimental'
 import type { AbrpCredentials, AbrpMeta } from '../../services/abrp'
+import { climateOverview } from '../../services/climate'
 import { getIntegration } from '../../services/integrations'
 import type { TibberAppMeta } from '../../services/tibberEv'
 import type { VehicleState } from '../../services/zeekr'
@@ -25,6 +26,7 @@ export default defineEventHandler(async (event) => {
   const abrpTokens = abrp ? ((await getIntegration<AbrpCredentials>(db, site.id, 'abrp', encryptionKey()))?.creds.tokens ?? {}) : {}
   const meta = (tibber?.meta ?? {}) as TibberAppMeta
   const map = meta.map ?? {}
+  const climate = await climateOverview(db, site, rows)
   return rows.map((v) => ({
     id: v.id,
     vin: v.vin,
@@ -39,6 +41,8 @@ export default defineEventHandler(async (event) => {
     /** The departure last set from WattsWise */
     departure: meta.departures?.[v.id] ?? null,
     state: (v.state ?? {}) as Partial<VehicleState>,
+    /** Climate before departure: settings, the next departures and the last start */
+    climate: climate[v.id],
     /** What ERE certificates earn per kWh charged at home (household-wide) */
     ereEurPerKwh: meta.ereEurPerKwh ?? null,
   }))

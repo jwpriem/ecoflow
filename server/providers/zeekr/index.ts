@@ -4,8 +4,9 @@ import { appSignatureHeaders, encryptPassword, encryptVin, hmacHeaders } from '.
 /**
  * Client for the Zeekr app API (the same undocumented gateway the Zeekr phone app uses),
  * ported from github.com/Fryyyyy/zeekr_ev_api. It logs in, lists the vehicles on the account
- * (including shared cars) and reads each car's status. The one command it sends is the charge
- * limit (`zeekrSetChargeLimit`), set by hand from the Auto tab.
+ * (including shared cars) and reads each car's status. It sends two kinds of command: the charge
+ * limit (`zeekrSetChargeLimit`, set by hand from the Auto tab) and climate (`zeekrClimate`: the airco and
+ * defrost, started by the departure schedule or by hand).
  *
  * The six signing secrets are extracted once from the Android app; see the project memory.
  * A region lookup picks the EU hosts and login server for EU accounts.
@@ -31,6 +32,7 @@ const VEHSTATUS_PATH = 'ms-vehicle-status/api/v1.0/vehicle/status/latest'
 const VEHCHARGE_PATH = 'ms-vehicle-status/api/v1.0/vehicle/status/qrvs'
 const CHARGELIMIT_PATH = 'ms-charge-manage/api/v1.0/charge/getLatestSoc'
 const CHARGECONTROL_PATH = 'ms-charge-manage/api/v1.0/charge/control'
+const REMOTECONTROL_PATH = 'ms-remote-control/v1.0/remoteControl/control'
 
 /** Asks the user center for the TSP code (tspClientId); carried over from the global app, not yet seen in an EU capture */
 const CLIENT_ID = '1JwLroFkFFIpgFGdTRrm4_nzkkwDkfHj7RxJQb7J8tc'
@@ -153,6 +155,8 @@ export interface VehicleReading {
   altitudeM?: number | null
   extTempC?: number | null
   cabinTempC?: number | null
+  /** true while the car preconditions the cabin (started from the app, WattsWise or the car's own schedule) */
+  climateOn?: boolean | null
   /** kPa, front-left / front-right / rear-left / rear-right (left-hand drive) */
   tyresKpa?: { fl: number | null; fr: number | null; rl: number | null; rr: number | null } | null
 }
@@ -393,11 +397,75 @@ export async function zeekrSetChargeLimit(creds: ZeekrCredentials, session: Zeek
   if (!res.success) throw new ZeekrError(`Setting the charge limit failed: ${zeekrRefusal(res)}`)
 }
 
+/** The cabin temperatures the Zeekr app offers, °C, in steps of 0.5 */
+export const CLIMATE_MIN_C = 16
+export const CLIMATE_MAX_C = 28
+export const isClimateTemp = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isFinite(v) && v >= CLIMATE_MIN_C && v <= CLIMATE_MAX_C && Number.isInteger(v * 2)
+
+/**
+ * The climate command, as github.com/Fryyyyy/zeekr_homeassistant sends it: service ZAF, key AC with the cabin
+ * temperature and how many minutes it runs; AC false switches it off again.
+ */
+export function climateCommand(on: true, tempC: number, durationMin: number): Json
+export function climateCommand(on: false): Json
+export function climateCommand(on: boolean, tempC?: number, durationMin?: number): Json {
+  const serviceParameters = on
+    ? [
+        { key: 'AC', value: 'true' },
+        { key: 'AC.temp', value: Number(tempC).toFixed(1) },
+        { key: 'AC.duration', value: String(Math.round(Number(durationMin))) },
+      ]
+    : [{ key: 'AC', value: 'false' }]
+  return { command: 'start', serviceId: 'ZAF', setting: { serviceParameters } }
+}
+
+/** Windscreen defrost, also service ZAF (key DF, level 2 as zeekr_homeassistant sends it) */
+export function defrostCommand(on: boolean): Json {
+  const serviceParameters = on ? [{ key: 'DF', value: 'true' }, { key: 'DF.level', value: '2' }] : [{ key: 'DF', value: 'false' }]
+  return { command: 'start', serviceId: 'ZAF', setting: { serviceParameters } }
+}
+
+/** Seat heating codes, as zeekr_homeassistant sends them (left-hand drive) */
+export const SEAT_CODES = { driver: 'SH.11', passenger: 'SH.19', rearLeft: 'SH.21', rearRight: 'SH.29' } as const
+export type Seat = keyof typeof SEAT_CODES
+
+/** Seat heating on one seat, level 1-3 for durationMin minutes; level 0 switches it off */
+export function seatHeatCommand(seat: Seat, level: number, durationMin: number): Json {
+  const code = SEAT_CODES[seat]
+  const serviceParameters =
+    level > 0
+      ? [
+          { key: code, value: 'true' },
+          { key: `${code}.level`, value: String(Math.min(3, Math.max(1, Math.round(level)))) },
+          { key: `${code}.duration`, value: String(Math.round(durationMin)) },
+        ]
+      : [{ key: code, value: 'false' }]
+  return { command: 'start', serviceId: 'ZAF', setting: { serviceParameters } }
+}
+
+/** Steering wheel heating for durationMin minutes, or off */
+export function wheelHeatCommand(on: boolean, durationMin = 15): Json {
+  const serviceParameters = on
+    ? [
+        { key: 'SW', value: 'true' },
+        { key: 'SW.duration', value: String(Math.round(durationMin)) },
+      ]
+    : [{ key: 'SW', value: 'false' }]
+  return { command: 'start', serviceId: 'ZAF', setting: { serviceParameters } }
+}
+
+/** Sends a remote-control command (climateCommand, defrostCommand) to the car. Throws when the gateway refuses it. */
+export async function zeekrRemoteControl(creds: ZeekrCredentials, session: ZeekrSession, vin: string, cmd: Json): Promise<void> {
+  const res = await appCall(creds, session, 'POST', `${session.regionLoginServer}${REMOTECONTROL_PATH}`, cmd, vin)
+  if (!res.success) throw new ZeekrError(`Remote control (${cmd.serviceId}) failed: ${zeekrRefusal(res)}`)
+}
+
 /**
  * The extra fields ABRP can use, read defensively: field names follow github.com/Fryyyyy/zeekr_homeassistant,
  * and a car or firmware that leaves one out just gives null.
  */
-export function zeekrExtras(data: Json): Pick<VehicleReading, 'speedKmh' | 'driving' | 'odometerKm' | 'headingDeg' | 'altitudeM' | 'extTempC' | 'cabinTempC' | 'tyresKpa'> {
+export function zeekrExtras(data: Json): Pick<VehicleReading, 'speedKmh' | 'driving' | 'odometerKm' | 'headingDeg' | 'altitudeM' | 'extTempC' | 'cabinTempC' | 'climateOn' | 'tyresKpa'> {
   const basic: Json = data.basicVehicleStatus ?? {}
   const pos: Json = basic.position ?? {}
   const add: Json = data.additionalVehicleStatus ?? {}
@@ -418,6 +486,7 @@ export function zeekrExtras(data: Json): Pick<VehicleReading, 'speedKmh' | 'driv
     altitudeM: asNum(pos.altitude),
     extTempC: asNum(climate.exteriorTemp),
     cabinTempC: asNum(climate.interiorTemp),
+    climateOn: climate.preClimateActive == null ? null : ['true', '1'].includes(String(climate.preClimateActive).toLowerCase()),
     tyresKpa: Object.values(tyres).some((v) => v != null) ? tyres : null,
   }
 }

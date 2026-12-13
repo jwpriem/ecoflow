@@ -63,6 +63,7 @@
           </div>
           <p v-if="limitNote?.id === c.id" class="note" role="status">{{ limitNote?.text }}</p>
           <ChargePlan v-if="showPlan(c)" :plan="plans[c.id] ?? null" :error="planErrors[c.id]" />
+          <ClimatePanel v-if="c.climate" :car-id="c.id" :climate="c.climate" @edit="planning = c" @changed="(x) => (c.climate = x)" />
           <p v-if="c.state.ts" class="stamps">{{ m.cars.stamps(time(c.state.ts), c.state.tibberSyncedAt ? time(c.state.tibberSyncedAt) : null, c.abrp?.lastSentAt ? time(c.abrp.lastSentAt) : null) }}</p>
         </section>
       </div>
@@ -72,6 +73,7 @@
       <p v-if="cars.length" class="foot">{{ m.cars.foot }}</p>
       <DepartureSheet :car="asking" @close="closeSheet" @saved="afterDeparture" />
       <ChargeLimitSheet :car="limiting" @close="limiting = null" @saved="afterLimit" />
+      <ClimateSheet :car="planning" @close="planning = null" @saved="afterClimate" />
     </template>
 
     <template v-else>
@@ -94,6 +96,8 @@ const router = useRouter()
 const asking = ref<any | null>(null)
 // The car whose charge limit is being set
 const limiting = ref<any | null>(null)
+// The car whose climate schedule is being edited
+const planning = ref<any | null>(null)
 const limitNote = ref<{ id: number; text: string } | null>(null)
 
 const DAY_INDEX: Record<string, number> = { sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6 }
@@ -176,6 +180,11 @@ async function afterDeparture() {
   await safeLoad()
   // Tibber replans after a new departure time: look again shortly
   setTimeout(() => loadPlans(), 20_000)
+}
+// The list may have been reloaded while the sheet was open: update the car as it is now
+function afterClimate(x: any) {
+  const car = cars.value?.find((c) => c.id === planning.value?.id)
+  if (car) car.climate = x
 }
 async function afterLimit(r: { targetSoc: number; tibber: boolean }) {
   const car = limiting.value
