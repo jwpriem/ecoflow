@@ -417,9 +417,22 @@ dialog.sheet {
 }
 dialog.sheet[open] { transform: none; transition-duration: 420ms, 200ms, 420ms, 420ms; transition-timing-function: var(--ease-out); }
 @starting-style { dialog.sheet[open] { transform: translateY(100%); } }
-dialog.sheet::backdrop { transition: background-color 260ms, overlay 260ms allow-discrete, display 260ms allow-discrete; }
+dialog.sheet::backdrop { transition: background-color 260ms, opacity 260ms, overlay 260ms allow-discrete, display 260ms allow-discrete; }
 @starting-style { dialog.sheet[open]::backdrop { background-color: rgba(0, 0, 0, 0); } }
 dialog.sheet:not([open])::backdrop { background-color: rgba(0, 0, 0, 0); }
+/* Swipe down to close (plugins/sheet-swipe): while the finger holds the sheet it follows without delay, the
+   backdrop lightens the further it goes, and the sheet doesn't drag the page along */
+dialog.sheet { overscroll-behavior: contain; }
+dialog.sheet.dragging { transition: none; }
+dialog.sheet::backdrop { opacity: calc(1 - 0.7 * var(--sheet-pull, 0)); }
+dialog.sheet.dragging::backdrop { transition: none; }
+/* The grab handle: where a sheet rises from the bottom edge, a small bar at its top says it can be pulled down */
+@media (max-width: 599px) {
+  dialog.sheet::before {
+    content: ''; display: block; width: 36px; height: 5px; border-radius: 3px; margin: 8px auto -6px;
+    background: var(--text-2); opacity: 0.35;
+  }
+}
 @media (min-width: 560px) {
   dialog.sheet { transform: translateY(12px) scale(0.98); opacity: 0; }
   dialog.sheet[open] { opacity: 1; }
