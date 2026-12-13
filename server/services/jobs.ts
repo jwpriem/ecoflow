@@ -40,6 +40,8 @@ export const JOB_OPTIONS: Record<JobName, JobOptions> = {
   airco: { timeoutMs: 90_000, skipEmpty: true },
   // The dryers on ConnectLife: one list call, inside its minute
   dryer: { timeoutMs: 45_000, skipEmpty: true },
+  // Climate before departure: mostly a look at the settings, a few Zeekr calls when a departure is due
+  climate: { timeoutMs: 45_000, skipEmpty: true },
   // The first run writes and books two months: well over a normal tick
   demo: { timeoutMs: 300_000, demo: 'only' },
 }

@@ -283,6 +283,29 @@ export async function setZeekrChargeLimit(db: Db, site: Site, key: string, vehic
   return { state, tibber }
 }
 
+/**
+ * Run commands for one car with a signed-in Zeekr session. When the first try fails, it signs in once more and runs
+ * `send` again (the token likely expired); `send` must be safe to repeat.
+ */
+export async function withZeekrCar<T>(
+  db: Db,
+  site: Site,
+  key: string,
+  vehicleId: number,
+  send: (creds: ZeekrCredentials, sess: ZeekrSession, row: typeof vehicles.$inferSelect) => Promise<T>,
+): Promise<T> {
+  const integ = await credentials(db, site, key)
+  if (!integ) throw new Error('Zeekr is not connected')
+  const [row] = await db.select().from(vehicles).where(and(eq(vehicles.id, vehicleId), eq(vehicles.siteId, site.id)))
+  if (!row) throw new Error('Car not found')
+  const sess = await session(site.id, integ.creds)
+  try {
+    return await send(integ.creds, sess, row)
+  } catch {
+    return send(integ.creds, await session(site.id, integ.creds, true), row)
+  }
+}
+
 export function stopZeekr(siteId: number) {
   sessions.delete(siteId)
   loginFailures.delete(siteId)
