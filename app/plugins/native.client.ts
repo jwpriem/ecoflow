@@ -1,5 +1,5 @@
 import { linkRoute } from '~/utils/appLinks'
-import { isNative, readNativeToken } from '~/utils/native'
+import { isNative, readNativeToken, syncWidget } from '~/utils/native'
 
 // The iOS app only. Runs before the other plugins and the route middleware, so they see the token from the Keychain.
 export default defineNuxtPlugin({
@@ -9,7 +9,12 @@ export default defineNuxtPlugin({
     if (!isNative()) return
     const [{ App }, { StatusBar, Style }] = await Promise.all([import('@capacitor/app'), import('@capacitor/status-bar')])
 
-    useAuth().token.value = await readNativeToken()
+    const { token } = useAuth()
+    token.value = await readNativeToken()
+    // The widget follows the session (log in, log out) and the solar setting, from the first launch of this build on
+    const { count: solarCount } = useSolarCount()
+    const apiBase = useRuntimeConfig().public.apiBase as string
+    watch([token, solarCount], ([t, c]) => syncWidget(t, apiBase, c), { immediate: true })
     // App-only styles in main.css (html.native): no text selection on the interface, no rubber-band, the tab bar out of the keyboard's way
     document.documentElement.classList.add('native')
 

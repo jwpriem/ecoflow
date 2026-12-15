@@ -43,3 +43,24 @@ export function haptic(kind: 'success' | 'error') {
 /** Apple's sign-in sheet (ios/App/App/WebAuth.swift): opens `url`, closes on a `scheme://` URL and returns it; no url when cancelled */
 const WebAuth = registerPlugin<{ start(o: { url: string; scheme: string }): Promise<{ url?: string }> }>('WebAuth')
 export const webAuth = (url: string, scheme: string) => WebAuth.start({ url, scheme })
+
+/**
+ * The Home and Lock Screen widget (ios/App/App/WidgetBridge.swift, ios/App/WattsWiseWidget): it reads today's
+ * savings itself, with the session, the server and the solar setting the app hands it here. Kept in a Keychain
+ * item the widget shares; no token means logged out, and the widget then asks to open the app.
+ */
+const WidgetBridge = registerPlugin<{
+  setSession(o: { token: string; apiBase: string; solarCount: string }): Promise<void>
+  clear(): Promise<void>
+}>('WidgetBridge')
+
+export async function syncWidget(token: string | null, apiBase: string, solarCount: string) {
+  if (!isNative()) return
+  try {
+    if (token && apiBase) await WidgetBridge.setSession({ token, apiBase, solarCount })
+    else await WidgetBridge.clear()
+  } catch (err) {
+    // An app build without the widget yet: nothing to hand over
+    console.warn('[native] widget', (err as Error).message)
+  }
+}
