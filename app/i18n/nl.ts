@@ -805,6 +805,8 @@ export const nl: Messages = {
       cycle: (when: string, program: string, took: string, kwh: string | null, cost: string | null = null) =>
         [when, program, took, kwh ? `${kwh} kWh${cost ? ` (${cost})` : ''}` : ''].filter(Boolean).join(' · '),
       stopped: 'gestopt',
+      total: (n: number, kwh: string, cost: string | null) => `${n === 1 ? '1 beurt' : `Deze ${n} beurten`}: ${kwh} kWh${cost ? `, ${cost}` : ''}`,
+      estimated: '≈ is geschat: de droger gaf voor die beurt geen verbruik door. WattsWise rekent dan met het gemiddelde vermogen van de beurten die hij wel meldde, en de kosten met de stroomprijs tijdens de beurt.',
       refresh: 'Vernieuwen',
       foot: 'Experimenteel: WattsWise praat met de droger via de ConnectLife-cloud, zoals de app dat doet. Dat is onofficieel en kan na een update van de app ophouden met werken.',
     },

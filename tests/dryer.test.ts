@@ -203,6 +203,35 @@ describe('following a run', () => {
     expect(events).toMatchObject([{ kind: 'finished', cycle: { kwh: 1.1, completed: true } }])
   })
 
+  it('books energy the counter only shows after the run ended', () => {
+    let mem: DryerMemory | undefined
+    const steps = [
+      st({ Electricit_consumption_int: '0', Electricit_consumption_decimal: '0' }),
+      st({ Electricit_consumption_int: '0', Electricit_consumption_decimal: '0' }),
+      st({ Current_program_phase: '4', Selected_program_remaining_time_in_minutes: '0', Electricit_consumption_decimal: '0' }),
+      st({ machine_status: '1', Current_program_phase: '5', Electricit_consumption_int: '1', Electricit_consumption_decimal: '62' }),
+      st({ machine_status: '1', Current_program_phase: '5', Electricit_consumption_int: '1', Electricit_consumption_decimal: '62' }),
+    ]
+    const events = steps.flatMap((s, i) => {
+      const r = dryerStep(mem, s, at(i * 10))
+      mem = r.memory
+      return r.events
+    })
+    expect(events).toEqual([
+      { kind: 'finished', cycle: { startedAt: at(0), endedAt: at(20), program: 'cotton', kwh: null, completed: true } },
+      { kind: 'energy', endedAt: at(20), kwh: 1.62 },
+    ])
+  })
+
+  it('stops watching the last run when a new one starts or after a while', () => {
+    const end = dryerStep(dryerStep(undefined, st({ Electricit_consumption_decimal: '0' }), at(0)).memory, st({ Current_program_phase: '4', Electricit_consumption_decimal: '0' }), at(10)).memory
+    expect(end.after).toMatchObject({ kwh: null })
+    const late = dryerStep(end, st({ machine_status: '1', Current_program_phase: '5', Electricit_consumption_int: '2' }), new Date(at(10).getTime() + 2 * 3_600_000))
+    expect(late.events).toEqual([])
+    expect(late.memory.after).toBeNull()
+    expect(dryerStep(end, st({ Electricit_consumption_int: '2' }), at(20)).memory.after).toBeNull()
+  })
+
   it('a run stopped halfway is booked but not completed', () => {
     const start = dryerStep(undefined, st({}), at(0)).memory
     const { events } = dryerStep(start, st({ machine_status: '1', Current_program_phase: '0', Selected_program_remaining_time_in_minutes: '40' }), at(20))

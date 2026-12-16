@@ -1,4 +1,4 @@
-import { and, desc, eq, gte } from 'drizzle-orm'
+import { and, desc, eq, gt, gte, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import type { Db } from '../db/client'
 import { dryerCycles, type sites } from '../db/schema'
@@ -40,7 +40,10 @@ export interface DryerCycleOut {
   startedAt: string
   endedAt: string
   program: string | null
+  /** What the dryer's counter gave, or an estimate when it gave nothing (see kwhEstimated) */
   kwh: number | null
+  /** kwh is an estimate: the run's minutes at the average power of the runs the counter did measure */
+  kwhEstimated: boolean
   /** The average grid price over the run (€/kWh) */
   price: number | null
   /** kWh times that price (€) */
@@ -109,14 +112,18 @@ async function withSession<T>(db: Db, integ: Integration, siteId: number, fn: (s
   }
 }
 
-const cycleOut = (r: typeof dryerCycles.$inferSelect): DryerCycleOut => {
+const cycleOut = (r: typeof dryerCycles.$inferSelect, kwPerMin: number | null): DryerCycleOut => {
   // Runs booked before the counter fix can hold 0: that was the counter not moving, not a free run
-  const kwh = r.kwh != null && r.kwh > 0 ? r.kwh : null
+  const measured = r.kwh != null && r.kwh > 0 ? r.kwh : null
+  const minutes = (r.endedAt.getTime() - r.startedAt.getTime()) / 60_000
+  const estimate = measured == null && kwPerMin != null && minutes > 0 ? Math.round(kwPerMin * minutes * 100) / 100 : null
+  const kwh = measured ?? estimate
   return {
     startedAt: r.startedAt.toISOString(),
     endedAt: r.endedAt.toISOString(),
     program: r.program,
     kwh,
+    kwhEstimated: measured == null && estimate != null,
     price: r.price,
     cost: kwh != null && r.price != null ? Math.round(kwh * r.price * 100) / 100 : null,
     completed: r.completed,
@@ -130,10 +137,37 @@ async function runPrice(db: Db, siteId: number, start: Date, end: Date): Promise
   return averagePrice(new Map(slots.map((s) => [s.slotStart.getTime(), s.total])), start.getTime(), (end.getTime() - start.getTime()) / 60_000)
 }
 
+/**
+ * The dryer's average use per minute over the runs its counter did measure (half a year, completed runs), to
+ * estimate the runs it didn't. Null without any measured run: then there is nothing to go on.
+ */
+async function measuredRate(db: Db, siteId: number, applianceId?: string): Promise<number | null> {
+  const [r] = await db
+    .select({
+      kwh: sql<number | null>`sum(${dryerCycles.kwh})`,
+      minutes: sql<number | null>`sum(extract(epoch from ${dryerCycles.endedAt} - ${dryerCycles.startedAt}) / 60)`,
+    })
+    .from(dryerCycles)
+    .where(
+      and(
+        eq(dryerCycles.siteId, siteId),
+        applianceId ? eq(dryerCycles.applianceId, applianceId) : undefined,
+        eq(dryerCycles.completed, true),
+        gt(dryerCycles.kwh, 0),
+        gte(dryerCycles.endedAt, new Date(Date.now() - 183 * 86_400_000)),
+      ),
+    )
+  const kwh = Number(r?.kwh ?? 0)
+  const minutes = Number(r?.minutes ?? 0)
+  return kwh > 0 && minutes > 0 ? kwh / minutes : null
+}
+
 /** The runs of the last weeks, newest first */
 export async function recentCycles(db: Db, siteId: number, limit = 20): Promise<(DryerCycleOut & { applianceId: string })[]> {
   const rows = await db.select().from(dryerCycles).where(eq(dryerCycles.siteId, siteId)).orderBy(desc(dryerCycles.endedAt)).limit(limit)
-  return rows.map((r) => ({ applianceId: r.applianceId, ...cycleOut(r) }))
+  const rates = new Map<string, number | null>()
+  for (const id of new Set(rows.map((r) => r.applianceId))) rates.set(id, await measuredRate(db, siteId, id))
+  return rows.map((r) => ({ applianceId: r.applianceId, ...cycleOut(r, rates.get(r.applianceId) ?? null) }))
 }
 
 async function lastCycle(db: Db, siteId: number, applianceId: string): Promise<DryerCycleOut | null> {
@@ -143,7 +177,17 @@ async function lastCycle(db: Db, siteId: number, applianceId: string): Promise<D
     .where(and(eq(dryerCycles.siteId, siteId), eq(dryerCycles.applianceId, applianceId), eq(dryerCycles.completed, true)))
     .orderBy(desc(dryerCycles.endedAt))
     .limit(1)
-  return r ? cycleOut(r) : null
+  return r ? cycleOut(r, await measuredRate(db, siteId, applianceId)) : null
+}
+
+/** The energy values each dryer last sent, to log them when they change: what the counter does differs per model */
+const energySeen = new Map<string, string>()
+function logEnergy(a: { deviceId: string; name: string; status: Record<string, string> }) {
+  const props = Object.fromEntries(Object.entries(a.status).filter(([k]) => /electric|energy|power|consum/i.test(k)))
+  const key = JSON.stringify(props)
+  if (energySeen.get(a.deviceId) === key) return
+  energySeen.set(a.deviceId, key)
+  console.info(`[dryer] ${a.name}: energy ${key} (status ${a.status.machine_status ?? '?'}, phase ${a.status.Current_program_phase ?? '?'})`)
 }
 
 /** Sign in when needed, list the dryers on the account and read each one's status (it comes with the list) */
@@ -156,6 +200,7 @@ export async function readDryers(db: Db, site: Site, key: string, opts: { fresh?
   const readAt = new Date().toISOString()
   const dryers: Dryer[] = []
   for (const a of list) {
+    logEnergy(a)
     dryers.push({ id: a.deviceId, name: a.name, online: a.online, state: a.online ? parseDryer(a.status) : null, readAt, lastCycle: await lastCycle(db, site.id, a.deviceId) })
   }
   cache.set(site.id, { at: Date.now(), dryers })
@@ -316,6 +361,12 @@ export async function recordDryers(db: Db, site: Site, key: string, now = new Da
         await db.insert(dryerCycles).values({ siteId: site.id, applianceId: d.id, ...e.cycle, price })
         booked++
         if (e.cycle.completed) await notify(db, site.id, 'appliance', dryerDoneMessage(d, { ...e.cycle, price }))
+      } else if (e.kind === 'energy') {
+        await db
+          .update(dryerCycles)
+          .set({ kwh: e.kwh })
+          .where(and(eq(dryerCycles.siteId, site.id), eq(dryerCycles.applianceId, d.id), eq(dryerCycles.endedAt, e.endedAt)))
+        booked++
       } else await notify(db, site.id, 'appliance', dryerWaterboxMessage(d))
     }
   }
