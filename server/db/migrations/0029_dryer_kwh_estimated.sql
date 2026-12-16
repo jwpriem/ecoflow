@@ -1,0 +1,1 @@
+ALTER TABLE "dryer_cycles" ADD COLUMN "kwh_estimated" boolean DEFAULT false NOT NULL;

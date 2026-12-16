@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { actionAllowed, averagePrice, dryerProgress, cheapestStart, cycleKwh, DEFAULT_RUN_MIN, type DryerMemory, type DryerState, dryerStep, estimateMinutes, isDrying, parseDryer } from '../server/lib/dryer'
+import { actionAllowed, averagePrice, dryerProgress, cheapestStart, cloudRunKwh, cycleKwh, splitDays, DEFAULT_RUN_MIN, type DryerMemory, type DryerState, dryerStep, estimateMinutes, isDrying, parseDryer } from '../server/lib/dryer'
 import { dryerDoneMessage, dryerWaterboxMessage } from '../server/lib/notifications'
-import { connectLifeAppliances, ConnectLifeError, connectLifeLogin, parseAppliance, pyJson, signGateway, signingString } from '../server/providers/connectlife'
+import { connectLifeAppliances, ConnectLifeError, connectLifeLogin, parseAppliance, parseEnergyCurve, pyJson, signGateway, signingString } from '../server/providers/connectlife'
 import { resetProviders } from '../server/providers/http'
 import { dryerCycles, prices } from '../server/db/schema'
 import { createAccount } from '../server/services/setup'
@@ -226,7 +226,7 @@ describe('following a run', () => {
   it('stops watching the last run when a new one starts or after a while', () => {
     const end = dryerStep(dryerStep(undefined, st({ Electricit_consumption_decimal: '0' }), at(0)).memory, st({ Current_program_phase: '4', Electricit_consumption_decimal: '0' }), at(10)).memory
     expect(end.after).toMatchObject({ kwh: null })
-    const late = dryerStep(end, st({ machine_status: '1', Current_program_phase: '5', Electricit_consumption_int: '2' }), new Date(at(10).getTime() + 2 * 3_600_000))
+    const late = dryerStep(end, st({ machine_status: '1', Current_program_phase: '5', Electricit_consumption_int: '2' }), new Date(at(10).getTime() + 4 * 3_600_000))
     expect(late.events).toEqual([])
     expect(late.memory.after).toBeNull()
     expect(dryerStep(end, st({ Electricit_consumption_int: '2' }), at(20)).memory.after).toBeNull()
@@ -303,6 +303,54 @@ describe('the dryer job', () => {
       const integ = await getIntegration(db, site.id, 'connectlife', KEY)
       expect(integ!.meta.dryers).toEqual([{ id: 'D1', puid: 'P1', name: 'Droger', type: '030', feature: '' }])
       expect(integ!.row.status).toBe('ok')
+    } finally {
+      stopDryer(site.id)
+    }
+  })
+})
+
+describe('the dryer job with the cloud energy', () => {
+  it('books what the cloud says a run used, and fills earlier runs from the day totals once', async () => {
+    const db = await freshDb()
+    const { site } = await createAccount(db, 'cloud@example.com', 'a-long-password')
+    await saveIntegration(db, site.id, 'connectlife', { email: 'a@b.c', password: 'pw' }, {}, KEY)
+    // An earlier run without a use, alone on its day
+    await db.insert(dryerCycles).values({ siteId: site.id, applianceId: 'D1', startedAt: new Date('2026-11-28T09:00:00Z'), endedAt: new Date('2026-11-28T11:00:00Z'), program: 'cotton', kwh: null })
+    let status = props({ Electricit_consumption_decimal: '0' })
+    let today = '2.00'
+    const asked: string[] = []
+    vi.stubGlobal('fetch', async (url: string, init: { body?: string }) => {
+      if (url.endsWith('accounts.login')) return Response.json({ UID: 'U1', sessionInfo: { cookieValue: 'C' } })
+      if (url.endsWith('accounts.getJWT')) return Response.json({ id_token: 'JWT' })
+      if (url.endsWith('/oauth/authorize')) return Response.json({ code: 'CODE' })
+      if (url.endsWith('/oauth/token')) return Response.json({ access_token: 'AT', refresh_token: 'RT', expires_in: 3600 })
+      if (url.includes('energyConsumptionCurve')) {
+        const body = JSON.parse(init.body ?? '{}')
+        asked.push(`${body.statType} ${body.dateStart} ${body.dateEnd} ${body.deviceType} ${body.featureCode}`)
+        return Response.json({ response: { resultCode: 0, resultData: { electricCurve: { '2026-11-28': '0.95', '2026-11-29': today, all: '3' } } } })
+      }
+      return Response.json({ response: { resultCode: 0, deviceList: [{ deviceId: 'D1', puid: 'P1', deviceNickName: 'Droger', deviceTypeCode: '030', deviceFeatureCode: '1wk100110v0w', offlineState: 1, statusList: status }] } })
+    })
+    try {
+      await recordDryers(db, site, KEY, new Date('2026-11-29T14:00:00Z'))
+      expect(asked[0]).toBe('week 2026-11-23 2026-11-29 030 1wk100110v0w')
+      // The earlier run got its day's total
+      expect((await db.select().from(dryerCycles))[0]).toMatchObject({ kwh: 0.95, kwhEstimated: false })
+      // Done; the counter never moved and the cloud isn't there yet
+      status = props({ Current_program_phase: '4', Selected_program_remaining_time_in_minutes: '0', Electricit_consumption_decimal: '0' })
+      await recordDryers(db, site, KEY, new Date('2026-11-29T16:00:00Z'))
+      const run = async () => (await db.select().from(dryerCycles)).find((r) => r.endedAt.toISOString() === '2026-11-29T16:00:00.000Z')!
+      expect((await run()).kwh).toBeNull()
+      today = '3.25'
+      // Asked again only after ten minutes
+      const n = asked.length
+      await recordDryers(db, site, KEY, new Date('2026-11-29T16:05:00Z'))
+      expect(asked.length).toBe(n)
+      await recordDryers(db, site, KEY, new Date('2026-11-29T16:10:00Z'))
+      expect(await run()).toMatchObject({ kwh: 1.25, kwhEstimated: false })
+      const m = asked.length
+      await recordDryers(db, site, KEY, new Date('2026-11-29T16:30:00Z'))
+      expect(asked.length).toBe(m)
     } finally {
       stopDryer(site.id)
     }
@@ -452,5 +500,41 @@ describe('dryer progress', () => {
     expect(dryerProgress(s)).toBeCloseTo(0.375)
     expect(dryerProgress({ remainingMin: 30, totalMin: 120, elapsedMin: null })).toBeCloseTo(0.75)
     expect(dryerProgress({ remainingMin: null, totalMin: 120, elapsedMin: 10 })).toBeNull()
+  })
+})
+
+describe('energy from the ConnectLife cloud', () => {
+  it('reads the per-day curve, skipping the total and empty days', () => {
+    expect(parseEnergyCurve({ electricCurve: { '2026-12-14': '0.00', '2026-12-16': '3.21', all: '3.21', '2026-12-17': '' } })).toEqual({ '2026-12-14': 0, '2026-12-16': 3.21 })
+    expect(parseEnergyCurve(null)).toEqual({})
+  })
+
+  it('a run is what the day went up since it started', () => {
+    expect(cloudRunKwh({ date: '2026-12-16', kwh: 2.05 }, '2026-12-16', { '2026-12-16': 3.17 })).toBe(1.12)
+    // Not in yet
+    expect(cloudRunKwh({ date: '2026-12-16', kwh: 2.05 }, '2026-12-16', { '2026-12-16': 2.05 })).toBeNull()
+    // Past midnight: the rest of the first day plus the next
+    expect(cloudRunKwh({ date: '2026-12-16', kwh: 1 }, '2026-12-17', { '2026-12-16': 1.6, '2026-12-17': 0.5 })).toBe(1.1)
+    expect(cloudRunKwh({ date: '2026-12-16', kwh: 1 }, '2026-12-17', { '2026-12-16': 1.6 })).toBeNull()
+  })
+
+  it('fills runs without a use from the day totals, shared by minutes on a busy day', () => {
+    const out = splitDays(
+      [
+        { id: 1, date: '2026-12-16', minutes: 120, kwh: null },
+        { id: 2, date: '2026-12-16', minutes: 60, kwh: null },
+        { id: 3, date: '2026-12-11', minutes: 110, kwh: null },
+        { id: 4, date: '2026-12-10', minutes: 150, kwh: 1.05 },
+        { id: 5, date: '2026-12-10', minutes: 100, kwh: null },
+        { id: 6, date: '2026-12-09', minutes: 100, kwh: null },
+      ],
+      { '2026-12-16': 3, '2026-12-11': 1.07, '2026-12-10': 1.85, '2026-12-09': 0 },
+    )
+    expect(out).toEqual([
+      { id: 1, kwh: 2, estimated: true },
+      { id: 2, kwh: 1, estimated: true },
+      { id: 3, kwh: 1.07, estimated: false },
+      { id: 5, kwh: 0.8, estimated: false },
+    ])
   })
 })

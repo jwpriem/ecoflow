@@ -204,6 +204,13 @@
       "when": 1797155761236,
       "tag": "0028_dryer_cycle_price",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797448684280,
+      "tag": "0029_dryer_kwh_estimated",
+      "breakpoints": true
     }
   ]
 }

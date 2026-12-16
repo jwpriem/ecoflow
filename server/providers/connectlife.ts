@@ -248,3 +248,40 @@ export async function connectLifeAppliances(s: ConnectLifeSession): Promise<Conn
 export async function connectLifeSet(s: ConnectLifeSession, puid: string, properties: Record<string, string>): Promise<void> {
   await gateway(s, 'POST', '/device/pu/property/set', { puid, properties })
 }
+
+/**
+ * What the appliance used per day (kWh, keyed 'YYYY-MM-DD' in the household's day) in the week, Monday to Sunday,
+ * that holds `date`. The ConnectLife app's statistics come from here; the cloud fills it in from the appliance's
+ * own meter, also for runs whose counter we never saw move. There is no day view: a day is read from the week.
+ */
+export async function connectLifeEnergyWeek(
+  s: ConnectLifeSession,
+  a: { puid: string; type: string; feature: string },
+  date: string,
+): Promise<Record<string, number>> {
+  const d = new Date(`${date}T12:00:00Z`)
+  const monday = new Date(d.getTime() - ((d.getUTCDay() + 6) % 7) * 86_400_000)
+  const day = (t: Date) => t.toISOString().slice(0, 10)
+  const r = await gateway(s, 'POST', '/clife-svc/pu/energyConsumptionCurve', {
+    puid: a.puid,
+    deviceType: a.type,
+    featureCode: a.feature,
+    statType: 'week',
+    dateStart: day(monday),
+    dateEnd: day(new Date(monday.getTime() + 6 * 86_400_000)),
+    datePeriodEnd: date,
+  })
+  return parseEnergyCurve(r.resultData)
+}
+
+/** The per-day kWh out of an energyConsumptionCurve answer; values come as strings, an "all" key holds the total */
+export function parseEnergyCurve(data: unknown): Record<string, number> {
+  const curve = (data as { electricCurve?: unknown } | null)?.electricCurve
+  const out: Record<string, number> = {}
+  if (!curve || typeof curve !== 'object') return out
+  for (const [k, v] of Object.entries(curve as Record<string, unknown>)) {
+    const n = Number(v)
+    if (/^\d{4}-\d{2}-\d{2}$/.test(k) && v !== '' && v != null && Number.isFinite(n) && n >= 0) out[k] = n
+  }
+  return out
+}

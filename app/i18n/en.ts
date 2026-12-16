@@ -810,7 +810,7 @@ export const en = {
         [when, program, took, kwh ? `${kwh} kWh${cost ? ` (${cost})` : ''}` : ''].filter(Boolean).join(' · '),
       stopped: 'stopped',
       total: (n: number, kwh: string, cost: string | null) => `${n === 1 ? '1 run' : `These ${n} runs`}: ${kwh} kWh${cost ? `, ${cost}` : ''}`,
-      estimated: '≈ is an estimate: the dryer reported no energy for that run. WattsWise then uses the average power of the runs it did report, and the cost at the electricity price during the run.',
+      estimated: '≈ is an estimate: the day’s use according to ConnectLife shared over that day’s runs, or the average power of measured runs. The cost uses the electricity price during the run.',
       refresh: 'Refresh',
       foot: 'Experimental: WattsWise talks to the dryer through the ConnectLife cloud, the way the app does. That is unofficial and can stop working after an app update.',
     },

@@ -112,6 +112,14 @@ export interface DryerRun {
   kwhMin: number | null
   /** The highest counter reading during the run (absent in runs kept before it was added) */
   kwhMax?: number | null
+  /** The ConnectLife cloud's kWh for the day when the run started, to take the run's use from it later */
+  cloudStart?: CloudMark | null
+}
+
+/** The cloud's total for one day (local date) at one moment */
+export interface CloudMark {
+  date: string
+  kwh: number
 }
 
 /** A run that just ended, still watched for a while: some dryers update their counter only after the run */
@@ -122,6 +130,12 @@ export interface DryerAfter {
   kwhMax: number | null
   /** What is booked for it so far */
   kwh: number | null
+  /** Where the cloud's day total stood when the run started */
+  cloudStart?: CloudMark | null
+  /** The use the cloud gave for the run, once it did: it wins over the counter */
+  cloudKwh?: number | null
+  /** When the cloud was last asked */
+  cloudAt?: string | null
 }
 
 /** What the job keeps per dryer between readings */
@@ -150,7 +164,7 @@ export type DryerEvent =
 /** A run this long without an end is a reading we missed: it is dropped instead of booked */
 export const MAX_RUN_MS = 8 * 3_600_000
 /** How long after a run its counter is still watched */
-export const AFTER_MS = 90 * 60_000
+export const AFTER_MS = 3 * 3_600_000
 
 /**
  * The energy of a run. Whether the dryer's counter is per program or runs up over its lifetime differs per
@@ -201,14 +215,14 @@ export function dryerStep(prev: DryerMemory | undefined, state: DryerState | nul
     const kwh = cycleKwh(run, state.kwh)
     events.push({ kind: 'finished', cycle: { startedAt: new Date(run.startedAt), endedAt: now, program: run.program, kwh, completed } })
     const top = [state.kwh, run.kwhMax ?? null].filter((n): n is number => n != null)
-    memory.after = { endedAt: now.toISOString(), kwhMin: run.kwhMin, kwhMax: top.length ? Math.max(...top) : null, kwh }
+    memory.after = { endedAt: now.toISOString(), kwhMin: run.kwhMin, kwhMax: top.length ? Math.max(...top) : null, kwh, cloudStart: run.cloudStart ?? null }
   } else if (memory.after && state.kwh != null) {
     // The counter may only catch up after the run: what it adds in the next while still belongs to that run
     const after = memory.after
     const kwhMax = after.kwhMax == null ? state.kwh : Math.max(after.kwhMax, state.kwh)
     const kwh = cycleKwh({ startedAt: after.endedAt, program: null, kwhMin: after.kwhMin, kwhMax }, null)
     memory.after = { ...after, kwhMax }
-    if (kwh != null && (after.kwh == null || kwh > after.kwh)) {
+    if (kwh != null && after.cloudKwh == null && (after.kwh == null || kwh > after.kwh)) {
       memory.after.kwh = kwh
       events.push({ kind: 'energy', endedAt: new Date(after.endedAt), kwh })
     }
@@ -313,4 +327,53 @@ export function dryerProgress(s: Pick<DryerState, 'remainingMin' | 'totalMin' | 
   const whole = ran != null ? ran + left : total
   if (!whole || whole <= 0) return null
   return Math.min(1, Math.max(0, 1 - left / whole))
+}
+
+/**
+ * A run's use from the cloud's day totals: what the day of the start went up since the start, plus the day of the
+ * end when the run went past midnight. Null when the cloud has no total for those days yet or shows nothing.
+ */
+export function cloudRunKwh(start: CloudMark, endDate: string, days: Record<string, number>): number | null {
+  const first = days[start.date]
+  if (first == null) return null
+  let kwh = first - start.kwh
+  if (endDate !== start.date) {
+    const last = days[endDate]
+    if (last == null) return null
+    kwh += last
+  }
+  const out = Math.round(kwh * 100) / 100
+  return out >= 0.05 && out <= 10 ? out : null
+}
+
+export interface SplitRun {
+  id: number
+  /** Local date of the run's end: a run counts for the day it ended */
+  date: string
+  minutes: number
+  /** A use that is known already (measured by the counter); null to fill in */
+  kwh: number | null
+}
+
+/**
+ * Runs booked without a use, filled in from the cloud's day totals: a day's total minus what is known of its runs,
+ * shared over the other runs by their minutes. Exact for a day with one such run, an estimate for more.
+ */
+export function splitDays(runs: SplitRun[], days: Record<string, number>): { id: number; kwh: number; estimated: boolean }[] {
+  const out: { id: number; kwh: number; estimated: boolean }[] = []
+  const byDay = new Map<string, SplitRun[]>()
+  for (const r of runs) byDay.set(r.date, [...(byDay.get(r.date) ?? []), r])
+  for (const [date, list] of byDay) {
+    const total = days[date]
+    const open = list.filter((r) => r.kwh == null && r.minutes > 0)
+    if (total == null || !open.length) continue
+    const left = total - list.reduce((a, r) => a + (r.kwh ?? 0), 0)
+    const minutes = open.reduce((a, r) => a + r.minutes, 0)
+    if (left <= 0.05 * open.length) continue
+    for (const r of open) {
+      const kwh = Math.round(((left * r.minutes) / minutes) * 100) / 100
+      if (kwh > 0 && kwh <= 10) out.push({ id: r.id, kwh, estimated: open.length > 1 })
+    }
+  }
+  return out
 }

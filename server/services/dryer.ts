@@ -8,6 +8,7 @@ import {
   averagePrice,
   canControl,
   cheapestStart,
+  cloudRunKwh,
   DRYER_TYPES,
   type DryerAction,
   type DryerMemory,
@@ -17,11 +18,13 @@ import {
   estimateMinutes,
   isDrying,
   parseDryer,
+  splitDays,
 } from '../lib/dryer'
 import { dryerDoneMessage, dryerStartedMessage, dryerStartFailedMessage, dryerWaterboxMessage } from '../lib/notifications'
 import {
   connectLifeAppliances,
   type ConnectLifeCredentials,
+  connectLifeEnergyWeek,
   ConnectLifeError,
   connectLifeLogin,
   connectLifeRefresh,
@@ -123,7 +126,7 @@ const cycleOut = (r: typeof dryerCycles.$inferSelect, kwPerMin: number | null): 
     endedAt: r.endedAt.toISOString(),
     program: r.program,
     kwh,
-    kwhEstimated: measured == null && estimate != null,
+    kwhEstimated: measured == null ? estimate != null : r.kwhEstimated,
     price: r.price,
     cost: kwh != null && r.price != null ? Math.round(kwh * r.price * 100) / 100 : null,
     completed: r.completed,
@@ -153,6 +156,7 @@ async function measuredRate(db: Db, siteId: number, applianceId?: string): Promi
         eq(dryerCycles.siteId, siteId),
         applianceId ? eq(dryerCycles.applianceId, applianceId) : undefined,
         eq(dryerCycles.completed, true),
+        eq(dryerCycles.kwhEstimated, false),
         gt(dryerCycles.kwh, 0),
         gte(dryerCycles.endedAt, new Date(Date.now() - 183 * 86_400_000)),
       ),
@@ -232,7 +236,7 @@ export function connectLifeHttpError(err: unknown): never {
   throw err
 }
 
-type Known = { id: string; puid: string; name: string }
+type Known = { id: string; puid: string; name: string; type?: string; feature?: string }
 const known = (integ: Integration) => (integ.meta.dryers as Known[] | undefined) ?? []
 const plansOf = (integ: Integration) => (integ.meta.plans ?? {}) as Record<string, DryerPlan>
 
@@ -334,6 +338,57 @@ async function runPlan(db: Db, site: Site, integ: Integration, d: Dryer, plan: D
   return 'drop'
 }
 
+/** How often the cloud is asked for a run's use after it ended */
+const CLOUD_EVERY_MS = 10 * 60_000
+const localDate = (d: Date, timeZone: string) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
+
+/** The cloud's kWh per day for the week holding `date`; null when ConnectLife won't say (logged, never fatal) */
+async function cloudWeek(db: Db, integ: Integration, siteId: number, k: Known, date: string): Promise<Record<string, number> | null> {
+  if (!k.type || !k.feature) return null
+  try {
+    const days = await withSession(db, integ, siteId, (s) => connectLifeEnergyWeek(s, { puid: k.puid, type: k.type!, feature: k.feature! }, date))
+    console.info(`[dryer] ${k.name}: cloud energy ${JSON.stringify(days)}`)
+    return days
+  } catch (err) {
+    console.warn(`[dryer] ${k.name}: no cloud energy: ${(err as Error).message}`)
+    return null
+  }
+}
+
+/**
+ * Once per connection: runs booked without a use get one from the cloud's day totals (a day with more runs is
+ * shared over them by their minutes, and marked as estimated).
+ */
+async function backfillFromCloud(db: Db, site: Site, integ: Integration, key: string) {
+  const rows = await db
+    .select()
+    .from(dryerCycles)
+    .where(and(eq(dryerCycles.siteId, site.id), gte(dryerCycles.endedAt, new Date(Date.now() - 56 * 86_400_000))))
+  const weeks = new Map<string, Record<string, number>>()
+  for (const k of known(integ)) {
+    const mine = rows.filter((r) => r.applianceId === k.id)
+    if (!mine.some((r) => !(r.kwh != null && r.kwh > 0))) continue
+    const days: Record<string, number> = {}
+    for (const date of new Set(mine.map((r) => localDate(r.endedAt, site.timezone)))) {
+      const monday = new Date(`${date}T12:00:00Z`)
+      const week = new Date(monday.getTime() - ((monday.getUTCDay() + 6) % 7) * 86_400_000).toISOString().slice(0, 10)
+      if (!weeks.has(`${k.id}:${week}`)) weeks.set(`${k.id}:${week}`, (await cloudWeek(db, integ, site.id, k, date)) ?? {})
+      Object.assign(days, weeks.get(`${k.id}:${week}`))
+    }
+    const runs = mine.map((r) => ({
+      id: r.id,
+      date: localDate(r.endedAt, site.timezone),
+      minutes: (r.endedAt.getTime() - r.startedAt.getTime()) / 60_000,
+      kwh: r.kwh != null && r.kwh > 0 && !r.kwhEstimated ? r.kwh : null,
+    }))
+    for (const f of splitDays(runs, days)) {
+      await db.update(dryerCycles).set({ kwh: f.kwh, kwhEstimated: f.estimated }).where(eq(dryerCycles.id, f.id))
+    }
+  }
+  await updateIntegration(db, integ.row.id, { meta: { ...integ.meta, cloudBackfilled: new Date().toISOString() } }, key)
+  integ.meta = { ...integ.meta, cloudBackfilled: new Date().toISOString() }
+}
+
 /**
  * The 1-minute job: read the dryers, follow each run, book it when it stops drying and send a notification when
  * it is done or the water container is full. A planned start is sent when its time has come. What a run has done so far is kept in the connection's meta, so a
@@ -355,6 +410,13 @@ export async function recordDryers(db: Db, site: Site, key: string, now = new Da
   for (const d of dryers) {
     const { memory, events } = dryerStep(before[d.id], d.state, now)
     runs[d.id] = memory
+    const k = known(integ).find((x) => x.id === d.id)
+    // A run that just started: note where the cloud's day total stands, to take the run's use from it later
+    if (k && memory.run && memory.run.startedAt !== before[d.id]?.run?.startedAt) {
+      const date = localDate(now, site.timezone)
+      const days = await cloudWeek(db, integ, site.id, k, date)
+      memory.run.cloudStart = days ? { date, kwh: days[date] ?? 0 } : null
+    }
     for (const e of events) {
       if (e.kind === 'finished') {
         const price = await runPrice(db, site.id, e.cycle.startedAt, e.cycle.endedAt)
@@ -369,7 +431,25 @@ export async function recordDryers(db: Db, site: Site, key: string, now = new Da
         booked++
       } else await notify(db, site.id, 'appliance', dryerWaterboxMessage(d))
     }
+    // A run that ended: ask the cloud now and then what it used, until it says
+    const after = memory.after
+    if (k && after?.cloudStart && after.cloudKwh == null && (!after.cloudAt || now.getTime() - Date.parse(after.cloudAt) >= CLOUD_EVERY_MS)) {
+      after.cloudAt = now.toISOString()
+      const endDate = localDate(new Date(after.endedAt), site.timezone)
+      const days = await cloudWeek(db, integ, site.id, k, endDate)
+      const kwh = days ? cloudRunKwh(after.cloudStart, endDate, days) : null
+      if (kwh != null) {
+        after.cloudKwh = kwh
+        after.kwh = kwh
+        await db
+          .update(dryerCycles)
+          .set({ kwh, kwhEstimated: false })
+          .where(and(eq(dryerCycles.siteId, site.id), eq(dryerCycles.applianceId, d.id), eq(dryerCycles.endedAt, new Date(after.endedAt))))
+        booked++
+      }
+    }
   }
+  if (!integ.meta.cloudBackfilled) await backfillFromCloud(db, site, integ, key).catch((err) => console.warn(`[dryer] backfill: ${(err as Error).message}`))
   const plans = plansOf(integ)
   const left: Record<string, DryerPlan> = {}
   for (const [id, plan] of Object.entries(plans)) {
