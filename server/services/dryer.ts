@@ -360,19 +360,25 @@ async function cloudWeek(db: Db, integ: Integration, siteId: number, k: Known, d
   }
 }
 
+/** How often the day shares are done again: ConnectLife fills in a day's total some time after the runs */
+const BACKFILL_EVERY_MS = 3_600_000
+
 /**
- * Once per connection: runs booked without a use get one from the cloud's day totals (a day with more runs is
- * shared over them by their minutes, and marked as estimated).
+ * Runs without a measured use get one from the cloud's day totals (a day with more runs is shared over them by
+ * their minutes, and marked as estimated). The first time over the last 8 weeks, then every hour over the last
+ * two weeks, so a day the cloud was still filling in is shared again once its total is complete.
  */
-async function backfillFromCloud(db: Db, site: Site, integ: Integration, key: string) {
+async function backfillFromCloud(db: Db, site: Site, integ: Integration, key: string, now: Date, pending: Set<number>) {
+  const span = integ.meta.cloudBackfilled ? 14 : 56
   const rows = await db
     .select()
     .from(dryerCycles)
-    .where(and(eq(dryerCycles.siteId, site.id), gte(dryerCycles.endedAt, new Date(Date.now() - 56 * 86_400_000))))
+    .where(and(eq(dryerCycles.siteId, site.id), gte(dryerCycles.endedAt, new Date(now.getTime() - span * 86_400_000))))
   const weeks = new Map<string, Record<string, number>>()
   for (const k of known(integ)) {
-    const mine = rows.filter((r) => r.applianceId === k.id)
-    if (!mine.some((r) => !(r.kwh != null && r.kwh > 0))) continue
+    // A run the cloud is still asked about gets its own use from that soon
+    const mine = rows.filter((r) => r.applianceId === k.id && !pending.has(r.endedAt.getTime()))
+    if (!mine.some((r) => !(r.kwh != null && r.kwh > 0) || r.kwhEstimated)) continue
     const days: Record<string, number> = {}
     for (const date of new Set(mine.map((r) => localDate(r.endedAt, site.timezone)))) {
       const monday = new Date(`${date}T12:00:00Z`)
@@ -386,12 +392,13 @@ async function backfillFromCloud(db: Db, site: Site, integ: Integration, key: st
       minutes: (r.endedAt.getTime() - r.startedAt.getTime()) / 60_000,
       kwh: r.kwh != null && r.kwh > 0 && !r.kwhEstimated ? r.kwh : null,
     }))
+    // Always marked estimated, also a day with one run: that keeps it open to the next share while the cloud is still filling the day in
     for (const f of splitDays(runs, days)) {
-      await db.update(dryerCycles).set({ kwh: f.kwh, kwhEstimated: f.estimated }).where(eq(dryerCycles.id, f.id))
+      await db.update(dryerCycles).set({ kwh: f.kwh, kwhEstimated: true }).where(eq(dryerCycles.id, f.id))
     }
   }
-  await updateIntegration(db, integ.row.id, { meta: { ...integ.meta, cloudBackfilled: new Date().toISOString() } }, key)
-  integ.meta = { ...integ.meta, cloudBackfilled: new Date().toISOString() }
+  await updateIntegration(db, integ.row.id, { meta: { ...integ.meta, cloudBackfilled: now.toISOString() } }, key)
+  integ.meta = { ...integ.meta, cloudBackfilled: now.toISOString() }
 }
 
 /**
@@ -454,7 +461,9 @@ export async function recordDryers(db: Db, site: Site, key: string, now = new Da
       }
     }
   }
-  if (!integ.meta.cloudBackfilled) await backfillFromCloud(db, site, integ, key).catch((err) => console.warn(`[dryer] backfill: ${(err as Error).message}`))
+  const last = typeof integ.meta.cloudBackfilled === 'string' ? Date.parse(integ.meta.cloudBackfilled) : 0
+  const pending = new Set(Object.values(runs).flatMap((m) => (m.after?.cloudStart && m.after.cloudKwh == null ? [Date.parse(m.after.endedAt)] : [])))
+  if (!(now.getTime() - last < BACKFILL_EVERY_MS)) await backfillFromCloud(db, site, integ, key, now, pending).catch((err) => console.warn(`[dryer] backfill: ${(err as Error).message}`))
   const plans = plansOf(integ)
   const left: Record<string, DryerPlan> = {}
   for (const [id, plan] of Object.entries(plans)) {

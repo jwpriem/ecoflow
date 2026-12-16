@@ -335,7 +335,7 @@ describe('the dryer job with the cloud energy', () => {
       await recordDryers(db, site, KEY, new Date('2026-11-29T14:00:00Z'))
       expect(asked[0]).toBe('week 2026-11-23 2026-11-29 030 1wk100110v0w')
       // The earlier run got its day's total
-      expect((await db.select().from(dryerCycles))[0]).toMatchObject({ kwh: 0.95, kwhEstimated: false })
+      expect((await db.select().from(dryerCycles))[0]).toMatchObject({ kwh: 0.95, kwhEstimated: true })
       // Done; the counter never moved and the cloud isn't there yet
       status = props({ Current_program_phase: '4', Selected_program_remaining_time_in_minutes: '0', Electricit_consumption_decimal: '0' })
       await recordDryers(db, site, KEY, new Date('2026-11-29T16:00:00Z'))
@@ -351,6 +351,10 @@ describe('the dryer job with the cloud energy', () => {
       const m = asked.length
       await recordDryers(db, site, KEY, new Date('2026-11-29T16:30:00Z'))
       expect(asked.length).toBe(m)
+      // An hour later the day shares are done again, with what the cloud has by then; the measured run stays
+      today = '3.50'
+      await recordDryers(db, site, KEY, new Date('2026-11-29T17:31:00Z'))
+      expect(await run()).toMatchObject({ kwh: 1.25, kwhEstimated: false })
     } finally {
       stopDryer(site.id)
     }
