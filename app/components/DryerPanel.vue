@@ -55,9 +55,11 @@
         <p v-if="!cyclesOf(t).length" class="small muted">{{ x.historyEmpty }}</p>
         <ul v-else class="cycles">
           <li v-for="c in cyclesOf(t)" :key="c.endedAt" class="small">
-            {{ x.cycle(texts.when(c.endedAt), programName(c), texts.left(minutes(c)), c.kwh == null ? null : num(c.kwh, 2), c.cost == null ? null : eur(c.cost)) }}
+            {{ x.cycle(texts.when(c.endedAt), programName(c), texts.left(minutes(c)), c.kwh == null ? null : about(c) + num(c.kwh, 2), c.cost == null ? null : about(c) + eur(c.cost)) }}
           </li>
         </ul>
+        <p v-if="totalOf(t)" class="small total">{{ totalOf(t) }}</p>
+        <p v-if="cyclesOf(t).some((c) => c.kwhEstimated)" class="small muted">{{ x.estimated }}</p>
       </div>
     </div>
     <button v-if="dryers" type="button" class="plain small" :disabled="loading" @click="load(true)">{{ x.refresh }}</button>
@@ -102,6 +104,17 @@ function allowed(t: Dryer, a: Action): boolean {
   return s.status === 'running' || s.status === 'paused'
 }
 const cyclesOf = (t: Dryer) => cycles.value.filter((c) => c.applianceId === t.id).slice(0, 6)
+const about = (c: DryerCycle) => (c.kwhEstimated ? '≈ ' : '')
+/** The energy and cost of the runs shown, when there are two or more with energy */
+function totalOf(t: Dryer): string | null {
+  const shown = cyclesOf(t).filter((c) => c.kwh != null)
+  if (shown.length < 2) return null
+  const kwh = shown.reduce((a, c) => a + (c.kwh ?? 0), 0)
+  const costs = shown.filter((c) => c.cost != null)
+  const cost = costs.length === shown.length ? eur(costs.reduce((a, c) => a + (c.cost ?? 0), 0)) : null
+  const est = shown.some((c) => c.kwhEstimated) ? '≈ ' : ''
+  return x.value.total(shown.length, est + num(kwh, 1), cost && est + cost)
+}
 const minutes = (c: DryerCycle) => Math.round((Date.parse(c.endedAt) - Date.parse(c.startedAt)) / 60_000)
 const programName = (c: DryerCycle) => {
   const name = m.value.home.dryer.programs[c.program ?? ''] ?? ''
@@ -193,6 +206,7 @@ onMounted(() => load())
 .ready input { width: auto; min-width: 7.5em; }
 .field-label { display: block; font-size: 14px; color: var(--text-2); margin: 0 2px 2px; }
 .history { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.total { margin-top: 6px; font-weight: 600; }
 .cycles { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-variant-numeric: tabular-nums; }
 .dryer p { margin: 4px 0 0; }
 .foot { font-size: 13px; color: var(--text-2); margin: 8px 2px 0; max-width: 60ch; }

@@ -114,10 +114,22 @@ export interface DryerRun {
   kwhMax?: number | null
 }
 
+/** A run that just ended, still watched for a while: some dryers update their counter only after the run */
+export interface DryerAfter {
+  /** The booked run's end, which finds its row again */
+  endedAt: string
+  kwhMin: number | null
+  kwhMax: number | null
+  /** What is booked for it so far */
+  kwh: number | null
+}
+
 /** What the job keeps per dryer between readings */
 export interface DryerMemory {
   run: DryerRun | null
   waterboxFull: boolean
+  /** The last run, while its counter may still move (absent in memory kept before it was added) */
+  after?: DryerAfter | null
 }
 
 export interface DryerCycle {
@@ -129,10 +141,16 @@ export interface DryerCycle {
   completed: boolean
 }
 
-export type DryerEvent = { kind: 'finished'; cycle: DryerCycle } | { kind: 'waterbox' }
+export type DryerEvent =
+  | { kind: 'finished'; cycle: DryerCycle }
+  | { kind: 'waterbox' }
+  /** The counter moved after the run was booked: book this instead */
+  | { kind: 'energy'; endedAt: Date; kwh: number }
 
 /** A run this long without an end is a reading we missed: it is dropped instead of booked */
 export const MAX_RUN_MS = 8 * 3_600_000
+/** How long after a run its counter is still watched */
+export const AFTER_MS = 90 * 60_000
 
 /**
  * The energy of a run. Whether the dryer's counter is per program or runs up over its lifetime differs per
@@ -157,12 +175,14 @@ export function cycleKwh(run: DryerRun, end: number | null): number | null {
  * is worth telling. No reading (offline) changes nothing.
  */
 export function dryerStep(prev: DryerMemory | undefined, state: DryerState | null, now: Date): { memory: DryerMemory; events: DryerEvent[] } {
-  const memory: DryerMemory = { run: prev?.run ?? null, waterboxFull: prev?.waterboxFull ?? false }
+  const memory: DryerMemory = { run: prev?.run ?? null, waterboxFull: prev?.waterboxFull ?? false, after: prev?.after ?? null }
   const events: DryerEvent[] = []
   if (!state) return { memory, events }
   if (memory.run && now.getTime() - Date.parse(memory.run.startedAt) > MAX_RUN_MS) memory.run = null
+  if (memory.after && now.getTime() - Date.parse(memory.after.endedAt) > AFTER_MS) memory.after = null
 
   if (isDrying(state)) {
+    memory.after = null
     if (!memory.run) memory.run = { startedAt: now.toISOString(), program: state.program, kwhMin: state.kwh, kwhMax: state.kwh }
     else {
       const { kwhMin: min, kwhMax: max = null } = memory.run
@@ -178,7 +198,20 @@ export function dryerStep(prev: DryerMemory | undefined, state: DryerState | nul
     const run = memory.run
     memory.run = null
     const completed = state.phase === 'antiCrease' || state.phase === 'finished' || state.remainingMin === 0
-    events.push({ kind: 'finished', cycle: { startedAt: new Date(run.startedAt), endedAt: now, program: run.program, kwh: cycleKwh(run, state.kwh), completed } })
+    const kwh = cycleKwh(run, state.kwh)
+    events.push({ kind: 'finished', cycle: { startedAt: new Date(run.startedAt), endedAt: now, program: run.program, kwh, completed } })
+    const top = [state.kwh, run.kwhMax ?? null].filter((n): n is number => n != null)
+    memory.after = { endedAt: now.toISOString(), kwhMin: run.kwhMin, kwhMax: top.length ? Math.max(...top) : null, kwh }
+  } else if (memory.after && state.kwh != null) {
+    // The counter may only catch up after the run: what it adds in the next while still belongs to that run
+    const after = memory.after
+    const kwhMax = after.kwhMax == null ? state.kwh : Math.max(after.kwhMax, state.kwh)
+    const kwh = cycleKwh({ startedAt: after.endedAt, program: null, kwhMin: after.kwhMin, kwhMax }, null)
+    memory.after = { ...after, kwhMax }
+    if (kwh != null && (after.kwh == null || kwh > after.kwh)) {
+      memory.after.kwh = kwh
+      events.push({ kind: 'energy', endedAt: new Date(after.endedAt), kwh })
+    }
   }
 
   if (state.waterboxFull && !memory.waterboxFull) events.push({ kind: 'waterbox' })
