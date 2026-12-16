@@ -166,9 +166,14 @@ async function measuredRate(db: Db, siteId: number, applianceId?: string): Promi
   return kwh > 0 && minutes > 0 ? kwh / minutes : null
 }
 
-/** The runs of the last weeks, newest first */
-export async function recentCycles(db: Db, siteId: number, limit = 20): Promise<(DryerCycleOut & { applianceId: string })[]> {
-  const rows = await db.select().from(dryerCycles).where(eq(dryerCycles.siteId, siteId)).orderBy(desc(dryerCycles.endedAt)).limit(limit)
+/** The runs of the last half year (for the statistics on the dryer page), newest first */
+export async function recentCycles(db: Db, siteId: number, limit = 500): Promise<(DryerCycleOut & { applianceId: string })[]> {
+  const rows = await db
+    .select()
+    .from(dryerCycles)
+    .where(and(eq(dryerCycles.siteId, siteId), gte(dryerCycles.endedAt, new Date(Date.now() - 366 * 86_400_000))))
+    .orderBy(desc(dryerCycles.endedAt))
+    .limit(limit)
   const rates = new Map<string, number | null>()
   for (const id of new Set(rows.map((r) => r.applianceId))) rates.set(id, await measuredRate(db, siteId, id))
   return rows.map((r) => ({ applianceId: r.applianceId, ...cycleOut(r, rates.get(r.applianceId) ?? null) }))
