@@ -141,7 +141,7 @@ async function runPrice(db: Db, siteId: number, start: Date, end: Date): Promise
 }
 
 /**
- * The dryer's average use per minute over the runs its counter did measure (half a year, completed runs), to
+ * The dryer's average use per minute over the runs that have a use (counter, cloud or a plausible day share; half a year, completed runs), to
  * estimate the runs it didn't. Null without any measured run: then there is nothing to go on.
  */
 async function measuredRate(db: Db, siteId: number, applianceId?: string): Promise<number | null> {
@@ -156,7 +156,6 @@ async function measuredRate(db: Db, siteId: number, applianceId?: string): Promi
         eq(dryerCycles.siteId, siteId),
         applianceId ? eq(dryerCycles.applianceId, applianceId) : undefined,
         eq(dryerCycles.completed, true),
-        eq(dryerCycles.kwhEstimated, false),
         gt(dryerCycles.kwh, 0),
         gte(dryerCycles.endedAt, new Date(Date.now() - 183 * 86_400_000)),
       ),

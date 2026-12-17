@@ -359,17 +359,29 @@ export interface SplitRun {
  * Runs booked without a use, filled in from the cloud's day totals: a day's total minus what is known of its runs,
  * shared over the other runs by their minutes. Exact for a day with one such run, an estimate for more.
  */
-export function splitDays(runs: SplitRun[], days: Record<string, number>): { id: number; kwh: number; estimated: boolean }[] {
-  const out: { id: number; kwh: number; estimated: boolean }[] = []
+export function splitDays(runs: SplitRun[], days: Record<string, number>): { id: number; kwh: number | null; estimated: boolean }[] {
+  const out: { id: number; kwh: number | null; estimated: boolean }[] = []
   const byDay = new Map<string, SplitRun[]>()
   for (const r of runs) byDay.set(r.date, [...(byDay.get(r.date) ?? []), r])
+  // Some days the cloud total misses most of the runs (16 Dec 2026: 0,88 kWh for four cotton runs). A day whose
+  // use per minute is far below the dryer's usual is left open, so the run is estimated from the usual instead.
+  const rates: number[] = []
+  for (const [date, list] of byDay) {
+    const minutes = list.reduce((a, r) => a + Math.max(0, r.minutes), 0)
+    if ((days[date] ?? 0) > 0 && minutes > 0) rates.push(days[date]! / minutes)
+  }
+  rates.sort((a, b) => a - b)
+  const usual = rates.length ? rates[Math.floor(rates.length / 2)]! : null
   for (const [date, list] of byDay) {
     const total = days[date]
     const open = list.filter((r) => r.kwh == null && r.minutes > 0)
     if (total == null || !open.length) continue
     const left = total - list.reduce((a, r) => a + (r.kwh ?? 0), 0)
     const minutes = open.reduce((a, r) => a + r.minutes, 0)
-    if (left <= 0.05 * open.length) continue
+    if (left <= 0.05 * open.length || (usual != null && left / minutes < usual / 2)) {
+      for (const r of open) out.push({ id: r.id, kwh: null, estimated: false })
+      continue
+    }
     for (const r of open) {
       const kwh = Math.round(((left * r.minutes) / minutes) * 100) / 100
       if (kwh > 0 && kwh <= 10) out.push({ id: r.id, kwh, estimated: open.length > 1 })

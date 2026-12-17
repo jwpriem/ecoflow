@@ -539,6 +539,22 @@ describe('energy from the ConnectLife cloud', () => {
       { id: 2, kwh: 1, estimated: true },
       { id: 3, kwh: 1.07, estimated: false },
       { id: 5, kwh: 0.8, estimated: false },
+      { id: 6, kwh: null, estimated: false },
+    ])
+  })
+
+  it('leaves a day open whose total is far below the usual use per minute', () => {
+    const runs = [
+      { id: 1, date: '2026-12-11', minutes: 120, kwh: null },
+      { id: 2, date: '2026-12-10', minutes: 150, kwh: null },
+      { id: 3, date: '2026-12-16', minutes: 120, kwh: null },
+      { id: 4, date: '2026-12-16', minutes: 130, kwh: null },
+    ]
+    expect(splitDays(runs, { '2026-12-11': 0.84, '2026-12-10': 1.05, '2026-12-16': 0.5 })).toEqual([
+      { id: 1, kwh: 0.84, estimated: false },
+      { id: 2, kwh: 1.05, estimated: false },
+      { id: 3, kwh: null, estimated: false },
+      { id: 4, kwh: null, estimated: false },
     ])
   })
 })
