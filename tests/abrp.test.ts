@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { abrpSend } from '../server/providers/abrp'
 import { resetProviders } from '../server/providers/http'
 import { zeekrExtras } from '../server/providers/zeekr'
-import { isOnTheMove, statusTime, toTelemetry } from '../server/services/abrp'
+import { isOnTheMove, justParkedAtHome, statusTime, toTelemetry } from '../server/services/abrp'
 import type { VehicleState } from '../server/services/zeekr'
 
 const NOW = new Date('2026-11-14T17:00:00Z')
@@ -75,6 +75,23 @@ describe('reading every minute while on the move', () => {
     expect(isOnTheMove(car({ driving: true, pluggedIn: true }), NOW)).toBe(false)
     expect(isOnTheMove(car(), NOW)).toBe(false)
     expect(isOnTheMove({}, NOW)).toBe(false)
+  })
+})
+
+describe('justParkedAtHome', () => {
+  const ago = (min: number) => new Date(NOW.getTime() - min * 60_000).toISOString()
+
+  it('is on for 10 minutes after a car parked at home without a plug', () => {
+    expect(justParkedAtHome(car({ atHome: true, driving: false, movedAt: ago(1) }), NOW)).toBe(true)
+    expect(justParkedAtHome(car({ atHome: true, movedAt: ago(9) }), NOW)).toBe(true)
+  })
+
+  it('is off once plugged in, away from home, driving or parked for longer', () => {
+    expect(justParkedAtHome(car({ atHome: true, pluggedIn: true, movedAt: ago(1) }), NOW)).toBe(false)
+    expect(justParkedAtHome(car({ atHome: false, movedAt: ago(1) }), NOW)).toBe(false)
+    expect(justParkedAtHome(car({ atHome: true, driving: true, movedAt: ago(1) }), NOW)).toBe(false)
+    expect(justParkedAtHome(car({ atHome: true, movedAt: ago(11) }), NOW)).toBe(false)
+    expect(justParkedAtHome(car({ atHome: true }), NOW)).toBe(false)
   })
 })
 

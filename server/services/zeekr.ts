@@ -12,7 +12,7 @@ import {
   zeekrVehicleList,
   zeekrVehicleReading,
 } from '../providers/zeekr'
-import { abrpTokens, isOnTheMove, pushAbrp } from './abrp'
+import { abrpTokens, isOnTheMove, justParkedAtHome, pushAbrp } from './abrp'
 import { getIntegration, markIntegration, updateIntegration } from './integrations'
 import { askDeparture, inPluginGrace, pushPluggedCarToTibber, rediscoverTibberApp, tibberPushStep } from './tibberEv'
 
@@ -155,17 +155,20 @@ function movedAt(reading: VehicleReading, prev: Partial<VehicleState>, now: Date
  * Read every car, store a sample and update its state, and send the readings on to ABRP. Safe to call when no
  * cars are configured.
  *
- * `live`: the in-between read every minute, only for cars linked to ABRP that are on the move. It makes just the
- * status call, stores no sample and leaves a car that is home or plugged in to the full read, which does the
- * Tibber push and the departure question.
+ * `live`: the in-between read every minute, for cars linked to ABRP that are on the move and for cars that just
+ * parked at home without being plugged in. For a car on the move it makes just the status call, stores no sample
+ * and leaves a car that is home or plugged in to the full read. A car that just parked at home gets the full read,
+ * so a plug-in is seen within a minute and gets the departure question and the Tibber push straight away.
  */
 export async function readZeekrVehicles(db: Db, site: Site, key: string, now = new Date(), opts: { live?: boolean } = {}): Promise<VehicleState[]> {
   const integ = await credentials(db, site, key)
   if (!integ) return []
   let rows = await db.select().from(vehicles).where(eq(vehicles.siteId, site.id))
+  const parked = new Set<number>()
   if (opts.live) {
     const tokens = await abrpTokens(db, site.id, key)
-    rows = rows.filter((r) => tokens?.[r.id] && isOnTheMove(r.state as Partial<VehicleState>, now))
+    for (const r of rows) if (justParkedAtHome(r.state as Partial<VehicleState>, now)) parked.add(r.id)
+    rows = rows.filter((r) => parked.has(r.id) || (tokens?.[r.id] && isOnTheMove(r.state as Partial<VehicleState>, now)))
   }
   if (!rows.length) return []
 
@@ -184,7 +187,7 @@ export async function readZeekrVehicles(db: Db, site: Site, key: string, now = n
   for (const row of rows) {
     try {
       let reading: VehicleReading
-      const light = !!opts.live
+      const light = !!opts.live && !parked.has(row.id)
       try {
         reading = await zeekrVehicleReading(integ.creds, sess, row.vin, { light })
       } catch {
@@ -195,7 +198,7 @@ export async function readZeekrVehicles(db: Db, site: Site, key: string, now = n
       const prev = (row.state ?? {}) as Partial<VehicleState>
       const state: VehicleState = { ...reading, atHome: isAtHome(reading, home), ts: now.toISOString(), movedAt: movedAt(reading, prev, now) }
       if (prev.limitSet && now.getTime() - new Date(prev.limitSet.at).getTime() < LIMIT_SETTLE_MS) state.limitSet = prev.limitSet
-      if (opts.live) {
+      if (light) {
         // The light read has no charge limit: keep the last one
         state.targetSoc = settledTarget(reading.targetSoc ?? prev.targetSoc ?? null, state.limitSet, now)
         readings.push({ row, state })

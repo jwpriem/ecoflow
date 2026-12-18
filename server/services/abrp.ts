@@ -51,6 +51,15 @@ export function isOnTheMove(state: Partial<VehicleState> | null | undefined, now
   return !!state.movedAt && now.getTime() - new Date(state.movedAt).getTime() < LIVE_WINDOW_MS
 }
 
+/**
+ * Whether a car just parked at home and is not plugged in yet: then it is read every minute for a while, so the
+ * plug-in at home (the departure question, Tibber) is seen within a minute instead of at the next 5-minute read.
+ */
+export function justParkedAtHome(state: Partial<VehicleState> | null | undefined, now: Date): boolean {
+  if (!state?.atHome || state.pluggedIn || state.driving || (state.speedKmh ?? 0) > 0) return false
+  return !!state.movedAt && now.getTime() - new Date(state.movedAt).getTime() < LIVE_WINDOW_MS
+}
+
 const round = (v: number, digits = 1) => Math.round(v * 10 ** digits) / 10 ** digits
 
 /** One ABRP telemetry point from a car's reading. Fields the car doesn't report are left out. */
