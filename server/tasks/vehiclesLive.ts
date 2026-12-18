@@ -2,7 +2,7 @@ import { experimentalSite } from '../services/experimental'
 import { readZeekrVehicles } from '../services/zeekr'
 
 export default defineTask({
-  meta: { name: 'vehiclesLive', description: 'Read the cars linked to ABRP every minute while they drive' },
+  meta: { name: 'vehiclesLive', description: 'Read the cars linked to ABRP every minute while they drive, and every car just parked at home' },
   async run() {
     // Every fifth minute the full read (the vehicles job) does it, ABRP included
     if (new Date().getUTCMinutes() % 5 === 0) return { result: { skipped: 'full read this minute' } }
