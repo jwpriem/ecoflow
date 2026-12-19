@@ -138,19 +138,29 @@ export async function rediscoverTibberApp(db: Db, site: Site, key: string, cars:
 /** How long after the first push to send the battery level again */
 export const TIBBER_RESYNC_AFTER_MS = 4 * 60 * 1000
 
+/** How far (percentage points, as entered in Tibber) the car may drift from the level Tibber has before it is sent again */
+export const TIBBER_DRIFT_PCT = 3
+
 /**
  * What to send Tibber for a car plugged in at home, given the car's previous state. Tibber can
  * start its charging session a few seconds after our first push and then plans from the level it
  * had before; a change during the session makes it replan. So send the level once on plug-in
- * ('first') and once more a few minutes later ('again'), then nothing ('wait' in between, 'done').
+ * ('first') and once more a few minutes later ('again'), with 'wait' in between.
+ *
+ * After that Tibber does not follow a car entered by hand: it keeps the level it was given, also
+ * after charging the car overnight. So while the car stays plugged in and is not charging, its
+ * level is sent again ('update') once it differs from what Tibber has by TIBBER_DRIFT_PCT or more;
+ * otherwise nothing ('done'). `current.pct` is the level to enter now (tibberBatteryLevel).
  */
 export function tibberPushStep(
-  prev: { atHome?: boolean; pluggedIn?: boolean; tibberSyncedAt?: string; tibberResyncedAt?: string },
+  prev: { atHome?: boolean; pluggedIn?: boolean; tibberSyncedAt?: string; tibberResyncedAt?: string; tibberPct?: number },
   now: Date,
-): 'first' | 'wait' | 'again' | 'done' {
+  current?: { pct: number; charging: boolean },
+): 'first' | 'wait' | 'again' | 'update' | 'done' {
   if (!(prev.atHome && prev.pluggedIn && prev.tibberSyncedAt)) return 'first'
-  if (prev.tibberResyncedAt) return 'done'
-  return now.getTime() - new Date(prev.tibberSyncedAt).getTime() >= TIBBER_RESYNC_AFTER_MS ? 'again' : 'wait'
+  if (!prev.tibberResyncedAt) return now.getTime() - new Date(prev.tibberSyncedAt).getTime() >= TIBBER_RESYNC_AFTER_MS ? 'again' : 'wait'
+  if (current && !current.charging && (prev.tibberPct == null || Math.abs(current.pct - prev.tibberPct) >= TIBBER_DRIFT_PCT)) return 'update'
+  return 'done'
 }
 
 /**

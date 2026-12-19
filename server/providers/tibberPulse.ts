@@ -45,10 +45,16 @@ export function staggerDelay(now = Date.now()): number {
   return at - now
 }
 
-export function pulseStatus(siteId: number) {
+/**
+ * `connected` means readings are coming in, not only that the socket to Tibber is open: Tibber keeps
+ * accepting the subscription while the Pulse itself is offline. `open` without `connected` is that case.
+ */
+export function pulseStatus(siteId: number, now = Date.now()) {
   const c = conns.get(siteId)
-  if (!c) return { active: false, connected: false, lastMessageAt: null as number | null, startedAt: null as number | null }
-  return { active: true, connected: c.ws?.readyState === WebSocket.OPEN, lastMessageAt: c.lastMessageAt || null, startedAt: c.startedAt }
+  if (!c) return { active: false, open: false, connected: false, lastMessageAt: null as number | null, startedAt: null as number | null }
+  const open = c.ws?.readyState === WebSocket.OPEN
+  const fresh = c.lastMessageAt > 0 && now - c.lastMessageAt < PULSE_STALE_MS
+  return { active: true, open, connected: open && fresh, lastMessageAt: c.lastMessageAt || null, startedAt: c.startedAt }
 }
 
 /**
