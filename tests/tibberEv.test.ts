@@ -152,6 +152,22 @@ describe('sending the battery level to Tibber after plug-in', () => {
     expect(tibberPushStep({ ...plugged, tibberSyncedAt: at }, new Date('2026-11-04T16:47:20Z'))).toBe('again')
     expect(tibberPushStep({ ...plugged, tibberSyncedAt: at, tibberResyncedAt: '2026-11-04T16:47:20Z' }, new Date('2026-11-04T17:30:00Z'))).toBe('done')
   })
+
+  const synced = { ...plugged, tibberSyncedAt: at, tibberResyncedAt: '2026-11-04T16:47:20Z', tibberPct: 55 }
+
+  it('sends the level again once the car charged and stopped, since Tibber keeps the old one', () => {
+    expect(tibberPushStep(synced, new Date('2026-11-05T07:00:00Z'), { pct: 93, charging: false })).toBe('update')
+  })
+
+  it('leaves Tibber alone while the car charges or the level barely moved', () => {
+    expect(tibberPushStep(synced, new Date('2026-11-05T03:00:00Z'), { pct: 75, charging: true })).toBe('done')
+    expect(tibberPushStep(synced, new Date('2026-11-05T07:00:00Z'), { pct: 54, charging: false })).toBe('done')
+  })
+
+  it('sends it once when it is not known what Tibber has', () => {
+    const { tibberPct: _, ...old } = synced
+    expect(tibberPushStep(old, new Date('2026-11-05T07:00:00Z'), { pct: 55, charging: false })).toBe('update')
+  })
 })
 
 describe('cost after ERE certificates', () => {

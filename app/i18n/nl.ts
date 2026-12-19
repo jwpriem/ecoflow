@@ -890,6 +890,7 @@ export const nl: Messages = {
     pulse: (s) => `Pulse realtime: ${s}`,
     pulseConnected: 'verbonden',
     pulseConnecting: 'verbinden…',
+    pulseSilent: (since: Date) => `geen metingen sinds ${since.toLocaleString('nl', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}. Kijk in de Tibber-app of de Pulse verbonden is`,
     pulseNone: 'niet beschikbaar voor dit huis',
     redirectUri: 'Redirect-URI om te registreren in de ontwikkelaarsconsole:',
     site: (id) => `Site ${id}`,

@@ -14,7 +14,7 @@ import {
 } from '../providers/zeekr'
 import { abrpTokens, isOnTheMove, justParkedAtHome, pushAbrp } from './abrp'
 import { getIntegration, markIntegration, updateIntegration } from './integrations'
-import { askDeparture, inPluginGrace, pushPluggedCarToTibber, rediscoverTibberApp, tibberPushStep } from './tibberEv'
+import { askDeparture, inPluginGrace, pushPluggedCarToTibber, rediscoverTibberApp, tibberBatteryLevel, tibberPushStep } from './tibberEv'
 
 type Site = typeof sites.$inferSelect
 
@@ -26,6 +26,8 @@ export interface VehicleState extends VehicleReading {
   tibberSyncedAt?: string
   /** Set once the battery level was sent a second time, after Tibber's charging session started */
   tibberResyncedAt?: string
+  /** The battery level Tibber last accepted for this car (0-100, as entered in Tibber) */
+  tibberPct?: number
   /** When the car was plugged in at home (first read that saw it), for the quiet retries after plug-in */
   pluggedInAt?: string
   /** Last read that saw the car driving or moved: while recent, cars linked to ABRP are read every minute */
@@ -214,16 +216,27 @@ export async function readZeekrVehicles(db: Db, site: Site, key: string, now = n
       if (state.atHome && state.pluggedIn) {
         state.pluggedInAt = prev.atHome && prev.pluggedIn ? (prev.pluggedInAt ?? now.toISOString()) : now.toISOString()
       }
-      // Plugged in at home: tell Tibber once per plug-in which car is on the charger and its level
+      // Plugged in at home: tell Tibber which car is on the charger and its level, on plug-in and whenever
+      // the car's level drifted from what Tibber has (Tibber does not follow a car entered by hand)
       if (state.atHome && state.pluggedIn && state.soc != null) {
-        const step = tibberPushStep(prev, now)
-        if (step !== 'first') state.tibberSyncedAt = prev.tibberSyncedAt
-        if (step === 'done') state.tibberResyncedAt = prev.tibberResyncedAt
+        const pct = tibberBatteryLevel(state.soc, state.targetSoc)
+        const step = tibberPushStep(prev, now, { pct, charging: !!state.charging })
+        if (step !== 'first') {
+          state.tibberSyncedAt = prev.tibberSyncedAt
+          state.tibberResyncedAt = prev.tibberResyncedAt
+          state.tibberPct = prev.tibberPct
+        }
         // Tibber often refuses changes in the first minutes after plug-in: retry quietly then
         const quiet = inPluginGrace(state.pluggedInAt, now)
-        if (step === 'first' && (await pushPluggedCarToTibber(db, site, key, row, state.soc, state.targetSoc, quiet))) state.tibberSyncedAt = now.toISOString()
-        // The second push is a bonus: a failure there never needs a notification
-        if (step === 'again' && (await pushPluggedCarToTibber(db, site, key, row, state.soc, state.targetSoc, true))) state.tibberResyncedAt = now.toISOString()
+        if (step === 'first' && (await pushPluggedCarToTibber(db, site, key, row, state.soc, state.targetSoc, quiet))) {
+          state.tibberSyncedAt = now.toISOString()
+          state.tibberPct = pct
+        }
+        // The later pushes are a bonus: a failure there never needs a notification
+        if ((step === 'again' || step === 'update') && (await pushPluggedCarToTibber(db, site, key, row, state.soc, state.targetSoc, true))) {
+          if (step === 'again') state.tibberResyncedAt = now.toISOString()
+          state.tibberPct = pct
+        }
       }
       states.push(state)
       readings.push({ row, state })
@@ -282,6 +295,10 @@ export async function setZeekrChargeLimit(db: Db, site: Site, key: string, vehic
   let tibber = false
   if (state.atHome && state.pluggedIn && state.soc != null) {
     tibber = await pushPluggedCarToTibber(db, site, key, row, state.soc, soc, true).catch(() => false)
+    if (tibber) {
+      state.tibberPct = tibberBatteryLevel(state.soc, soc)
+      await db.update(vehicles).set({ state: state as unknown as Record<string, unknown> }).where(eq(vehicles.id, row.id))
+    }
   }
   return { state, tibber }
 }

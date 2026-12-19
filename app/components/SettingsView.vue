@@ -239,7 +239,7 @@
               <p v-if="!isOwner" class="small muted">{{ m.settings.ownerOnly }}</p>
               <p v-if="i.lastError" class="error">{{ i.lastError }}</p>
               <p v-if="i.provider === 'tibber' && i.configured" class="small muted">
-                {{ m.settings.pulse(i.meta.realtime ? (i.pulse?.connected ? m.settings.pulseConnected : m.settings.pulseConnecting) : m.settings.pulseNone) }}
+                {{ m.settings.pulse(!i.meta.realtime ? m.settings.pulseNone : i.pulse?.connected ? m.settings.pulseConnected : i.meta.pulseDownSince ? m.settings.pulseSilent(new Date(String(i.meta.pulseDownSince))) : m.settings.pulseConnecting) }}
               </p>
               <template v-if="i.provider === 'solaredge'">
                 <p class="small muted">{{ m.settings.redirectUri }} <code class="copy">{{ i.redirectUri }}</code></p>

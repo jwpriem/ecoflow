@@ -894,6 +894,7 @@ export const en = {
     pulse: (s: string) => `Pulse realtime: ${s}`,
     pulseConnected: 'connected',
     pulseConnecting: 'connecting…',
+    pulseSilent: (since: Date) => `no readings since ${since.toLocaleString('en', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}. Check in the Tibber app whether the Pulse is connected`,
     pulseNone: 'not available for this home',
     redirectUri: 'Redirect URI to register in the developer console:',
     site: (id: string) => `Site ${id}`,
