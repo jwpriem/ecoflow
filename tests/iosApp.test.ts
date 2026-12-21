@@ -11,7 +11,8 @@ describe('iOS app (JER-45)', () => {
     const pbx = readFileSync('ios/App/App.xcodeproj/project.pbxproj', 'utf8')
     const ids = [...pbx.matchAll(/PRODUCT_BUNDLE_IDENTIFIER = ([^;]+);/g)].map((m) => m[1])
     expect(ids.length).toBeGreaterThan(0)
-    expect(new Set(ids)).toEqual(new Set([IOS_BUNDLE_ID]))
+    // The app, and the Home Screen widget inside it (ios/App/WattsWiseWidget)
+    expect(new Set(ids)).toEqual(new Set([IOS_BUNDLE_ID, `${IOS_BUNDLE_ID}.widget`]))
   })
 
   it('claims both domains for Universal Links, in every build configuration', () => {
