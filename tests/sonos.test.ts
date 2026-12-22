@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { customSoundId, DEFAULT_DOORBELL, DEFAULT_MORNING, localClock, MORNING_MAX_ATTEMPTS, MORNING_WINDOW_MIN, morningDue, morningSettings, musicGroups, DOORBELL_SOUNDS, doorbellSettings, findSpeaker, isDoorbellSound, isPlayerId, seasonOn, sniffAudio, SOUND_FILES, sonosSpeakers } from '../server/lib/sonos'
 import { resetProviders } from '../server/providers/http'
 import { sonosAudioClip, sonosAuthorizeUrl, sonosCreateGroup, SonosError, sonosFavorites, sonosLoadMusic, sonosPlayerVolume, sonosGroupsOf, sonosNowPlaying, sonosPlaying, sonosGroupVolume, sonosSetGroupVolume, sonosSetGroupMembers, sonosPlayback, sonosExchangeCode, sonosPlayersOf, sonosRefresh, sonosTokenNeedsRefresh } from '../server/providers/sonos'
+import { playMorning } from '../server/services/sonos'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -381,5 +382,52 @@ describe('pause and carry on from Home', () => {
     expect(await sonosNowPlaying(auth, 'G1')).toBe('Radio 1')
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })))
     expect(await sonosNowPlaying(auth, 'G1')).toBeNull()
+  })
+})
+
+describe('morning music with a speaker that is gone', () => {
+  const settings = {
+    ...DEFAULT_MORNING,
+    householdId: 'HH1',
+    source: { kind: 'favorite' as const, id: '13', name: 'Winter' },
+    players: [{ id: 'RINCON_MOVE', name: 'Keuken' }, { id: 'RINCON_BEAM', name: 'Woonkamer' }],
+  }
+  /** A household with these players; grouping one it doesn't have answers 410 */
+  function household(players: Array<{ id: string; name: string }>) {
+    const grouped: string[][] = []
+    const started: string[] = []
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/households')) return json({ households: [{ id: 'HH1' }] })
+      if (url.endsWith('/createGroup')) {
+        const ids = JSON.parse(String(init!.body)).playerIds as string[]
+        if (!ids.every((id) => players.some((p) => p.id === id))) return json({ errorCode: 'ERROR_RESOURCE_GONE' }, 410)
+        grouped.push(ids)
+        return json({ group: { id: 'G1' } })
+      }
+      if (url.endsWith('/groups')) return json({ players })
+      if (url.endsWith('/favorites')) started.push(url)
+      return json({})
+    }))
+    return { grouped, started }
+  }
+
+  it('plays on the speakers that are left and keeps the settings', async () => {
+    const h = household([{ id: 'RINCON_MOVE', name: 'Keuken' }])
+    expect(await playMorning(auth, settings)).toBeNull()
+    expect(h.grouped).toEqual([['RINCON_MOVE']])
+    expect(h.started).toHaveLength(1)
+  })
+
+  it('stores the new ID of a speaker that moved, next to the one that is gone', async () => {
+    const h = household([{ id: 'RINCON_NEW', name: 'Keuken' }])
+    expect(await playMorning(auth, settings)).toEqual([{ id: 'RINCON_NEW', name: 'Keuken' }, { id: 'RINCON_BEAM', name: 'Woonkamer' }])
+    expect(h.grouped).toEqual([['RINCON_NEW']])
+  })
+
+  it('fails when none of the speakers are there', async () => {
+    const h = household([{ id: 'RINCON_OTHER', name: 'Zolder' }])
+    await expect(playMorning(auth, settings)).rejects.toMatchObject({ kind: 'gone' })
+    expect(h.started).toHaveLength(0)
   })
 })

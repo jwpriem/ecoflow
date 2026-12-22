@@ -380,9 +380,11 @@ export async function saveMorning(db: Db, site: Site, key: string, patch: Record
 
 /**
  * Start the morning music: group the speakers, set each one's volume, then play the favorite or playlist. If a speaker's
- * ID is unknown now (re-added to the household), list the speakers once and find it by name.
+ * ID is unknown now (re-added to the household), list the speakers once and find it by name. One that is not there at all
+ * (sold, unplugged) doesn't silence the others: they play without it, and it stays in the settings for when it is back.
+ * Answers with the speakers to keep in the settings when one got a new ID, else null.
  */
-async function playMorning(auth: SonosAuth, s: MorningSettings): Promise<Array<{ id: string; name: string }> | null> {
+export async function playMorning(auth: SonosAuth, s: MorningSettings): Promise<Array<{ id: string; name: string }> | null> {
   const run = async (players: Array<{ id: string; name: string }>) => {
     const ids = players.map((p) => p.id)
     const groupId = await sonosCreateGroup(auth, s.householdId!, ids)
@@ -397,11 +399,11 @@ async function playMorning(auth: SonosAuth, s: MorningSettings): Promise<Array<{
     if (!(err instanceof SonosError && err.kind === 'gone')) throw err
     const speakers = await listSpeakers(auth)
     const found = s.players.map((p) => findSpeaker(speakers, { playerId: p.id, playerName: p.name }))
-    const missing = s.players.filter((_, i) => !found[i])
-    if (missing.length) throw new SonosError(`Sonos: ${missing.map((p) => p.name).join(', ')} is not in the household any more`, 404, 'gone')
-    const players = found.map((p) => ({ id: p!.id, name: p!.name }))
+    const players = found.filter((p) => p !== null).map((p) => ({ id: p.id, name: p.name }))
+    if (!players.length) throw new SonosError(`Sonos: ${s.players.map((p) => p.name).join(', ')} is not in the household any more`, 404, 'gone')
     await run(players)
-    return players
+    if (found.every((p, i) => !p || p.id === s.players[i]!.id)) return null
+    return found.map((p, i) => (p ? { id: p.id, name: p.name } : s.players[i]!))
   }
 }
 
