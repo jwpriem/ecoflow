@@ -166,6 +166,24 @@ export function morningSettings(meta: Record<string, unknown> | null | undefined
   }
 }
 
+/**
+ * The meta with a fresh speaker list, and the doorbell's and morning music's speakers renamed after it: a speaker that
+ * moved to another room keeps its ID and gets that room's name. One that isn't in the list stays as it was.
+ */
+export function withSpeakers(meta: Record<string, unknown>, speakers: SonosSpeaker[]): Record<string, unknown> {
+  const nameOf = (id: string | null, name: string | null) => speakers.find((s) => s.id === id)?.name ?? name
+  const next: Record<string, unknown> = { ...meta, speakers }
+  if (meta.doorbell) {
+    const d = doorbellSettings(meta)
+    next.doorbell = { ...d, playerName: nameOf(d.playerId, d.playerName) }
+  }
+  if (meta.morning) {
+    const s = morningSettings(meta)
+    next.morning = { ...s, players: s.players.map((p) => ({ id: p.id, name: nameOf(p.id, p.name) ?? p.name })) }
+  }
+  return next
+}
+
 /** The household's own date, weekday and minute of the day */
 export function localClock(at: Date, timeZone: string): { date: string; weekday: number; minutes: number } {
   const parts = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(at)

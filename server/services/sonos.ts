@@ -29,6 +29,7 @@ import {
   morningSettings,
   type MusicState,
   musicGroups,
+  withSpeakers,
 } from '../lib/sonos'
 import {
   type SonosAuth,
@@ -137,7 +138,7 @@ export async function completeSonosAuth(db: Db, site: Site, key: string, code: s
   let error: string | undefined
   try {
     const speakers = await listSpeakers({ accessToken: tokens.accessToken, clientId: sonos.creds.clientId })
-    sonos.meta = { ...sonos.meta, speakers }
+    sonos.meta = withSpeakers(sonos.meta, speakers)
     if (!speakers.length) error = 'Signed in, but there are no speakers on this Sonos account'
   } catch (err) {
     error = (err as Error).message
@@ -151,7 +152,7 @@ export async function completeSonosAuth(db: Db, site: Site, key: string, code: s
 export function readSpeakers(db: Db, site: Site, key: string): Promise<SonosSpeaker[]> {
   return withSonos(db, site, key, async (auth, sonos) => {
     const speakers = await listSpeakers(auth)
-    await updateIntegration(db, sonos.row.id, { meta: { ...sonos.meta, speakers } }, key)
+    await updateIntegration(db, sonos.row.id, { meta: withSpeakers(sonos.meta, speakers) }, key)
     return speakers
   })
 }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { existsSync } from 'node:fs'
-import { customSoundId, DEFAULT_DOORBELL, DEFAULT_MORNING, localClock, MORNING_MAX_ATTEMPTS, MORNING_WINDOW_MIN, morningDue, morningSettings, musicGroups, DOORBELL_SOUNDS, doorbellSettings, findSpeaker, isDoorbellSound, isPlayerId, seasonOn, sniffAudio, SOUND_FILES, sonosSpeakers } from '../server/lib/sonos'
+import { customSoundId, DEFAULT_DOORBELL, DEFAULT_MORNING, localClock, MORNING_MAX_ATTEMPTS, MORNING_WINDOW_MIN, morningDue, morningSettings, musicGroups, DOORBELL_SOUNDS, doorbellSettings, findSpeaker, isDoorbellSound, isPlayerId, seasonOn, sniffAudio, SOUND_FILES, sonosSpeakers, withSpeakers } from '../server/lib/sonos'
 import { resetProviders } from '../server/providers/http'
 import { sonosAudioClip, sonosAuthorizeUrl, sonosCreateGroup, SonosError, sonosFavorites, sonosLoadMusic, sonosPlayerVolume, sonosGroupsOf, sonosNowPlaying, sonosPlaying, sonosGroupVolume, sonosSetGroupVolume, sonosSetGroupMembers, sonosPlayback, sonosExchangeCode, sonosPlayersOf, sonosRefresh, sonosTokenNeedsRefresh } from '../server/providers/sonos'
 import { playMorning } from '../server/services/sonos'
@@ -429,5 +429,25 @@ describe('morning music with a speaker that is gone', () => {
     const h = household([{ id: 'RINCON_OTHER', name: 'Zolder' }])
     await expect(playMorning(auth, settings)).rejects.toMatchObject({ kind: 'gone' })
     expect(h.started).toHaveLength(0)
+  })
+})
+
+describe('speakers that moved to another room', () => {
+  const meta = {
+    authorized: true,
+    doorbell: { ...DEFAULT_DOORBELL, enabled: true, playerId: 'RINCON_MOVE', playerName: 'Keuken' },
+    morning: { ...DEFAULT_MORNING, players: [{ id: 'RINCON_MOVE', name: 'Keuken' }, { id: 'RINCON_BEAM', name: 'Woonkamer' }] },
+  }
+  const speaker = (id: string, name: string) => ({ id, name, householdId: 'HH1', audioClip: true })
+
+  it('takes the new room names over in the doorbell and the morning music', () => {
+    const next = withSpeakers(meta, [speaker('RINCON_MOVE', 'Kantoor'), speaker('RINCON_BEAM', 'Slaapkamer')])
+    expect(next).toMatchObject({ authorized: true, doorbell: { enabled: true, playerId: 'RINCON_MOVE', playerName: 'Kantoor' } })
+    expect(morningSettings(next).players).toEqual([{ id: 'RINCON_MOVE', name: 'Kantoor' }, { id: 'RINCON_BEAM', name: 'Slaapkamer' }])
+  })
+
+  it('keeps a speaker that is not listed, and adds no settings that were not there', () => {
+    expect(morningSettings(withSpeakers(meta, [speaker('RINCON_MOVE', 'Kantoor')])).players[1]).toEqual({ id: 'RINCON_BEAM', name: 'Woonkamer' })
+    expect(withSpeakers({}, [])).toEqual({ speakers: [] })
   })
 })
