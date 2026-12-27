@@ -127,7 +127,7 @@
     </div>
 
     <div v-if="supply.length" class="supply">
-      <div class="spread"><span class="s-title">{{ m.flow.housePoweredBy }}</span><span class="small muted num">{{ fmt(houseW) }}</span></div>
+      <div class="spread"><span class="s-title">{{ m.flow.housePoweredBy }}</span><span class="small muted num">{{ fmtHouse(houseW) }}</span></div>
       <div class="s-bar" role="img" :aria-label="`${m.flow.housePoweredBy} ${supply.map((s) => `${s.label} ${s.pct}%`).join(', ')}`">
         <div v-for="s in supply" :key="s.key" :style="{ width: `${s.pct}%`, background: s.color }" />
       </div>
@@ -198,6 +198,8 @@ const caption = computed(() => {
 })
 
 const fmt = (w: number | null) => (w == null ? '–' : Math.abs(w) >= 1000 ? `${num(Math.abs(w) / 1000)} kW` : `${Math.round(Math.abs(w))} W`)
+// Below zero means the solar reading lags behind the meter: the house's use is unknown, not negative
+const fmtHouse = (w: number | null) => fmt(w != null && w < 0 ? null : w)
 // Same pace as the clean view: faster dots for more power
 const dur = (w: number) => Math.max(0.5, 2.6 - (Math.min(3000, Math.abs(w)) / 3000) * 2.1)
 
@@ -230,7 +232,7 @@ const chips = computed(() => {
     { key: 'solar', icon: 'sun', label: t.solar, value: fmt(props.solarW), color: 'var(--sun)', active: (props.solarW ?? 0) > 5, pos: { left: '36%', top: '14%' } },
     { key: 'battery', icon: 'battery', label: b > 5 ? t.charging : b < -5 ? t.discharging : t.batteries, value: fmt(b), color: batteryColor.value, active: Math.abs(b) > 5, pos: { left: '2%', top: '30%' } },
     { key: 'grid', icon: 'grid', label: g > 5 ? t.importing : g < -5 ? t.exporting : t.grid, value: fmt(props.gridW), color: gridColor, active: Math.abs(g) > 5, pos: { left: '2%', bottom: '3%' } },
-    { key: 'house', icon: 'house', label: t.house, value: fmt(props.houseW), color: 'var(--text)', active: (props.houseW ?? 0) > 5, pos: { right: '2%', bottom: '3%' } },
+    { key: 'house', icon: 'house', label: t.house, value: fmtHouse(props.houseW), color: 'var(--text)', active: (props.houseW ?? 0) > 5, pos: { right: '2%', bottom: '3%' } },
     ...(props.car ? [carChip(props.car)] : []),
   ]
 })
@@ -243,21 +245,15 @@ function carChip(c: NonNullable<typeof props.car>) {
   return { key: 'car', icon: 'car', label: `${c.name} · ${state}`, value, color: 'var(--cheap)', active: c.charging, pos: { right: '2%', top: '30%' } }
 }
 
-// Where the house's power comes from right now: solar first, then the batteries, the grid covers the rest
+// Where the house's power comes from right now
 const supply = computed(() => {
-  const house = Math.max(0, props.houseW ?? 0)
-  if (house < 5) return []
-  const fromSolar = Math.min(Math.max(0, props.solarW ?? 0), house)
-  const fromBattery = Math.min(Math.max(0, -props.batteryW), house - fromSolar)
-  const fromGrid = Math.max(0, house - fromSolar - fromBattery)
-  const pS = Math.round((fromSolar / house) * 100)
-  const pB = Math.round((fromBattery / house) * 100)
-  const pG = fromGrid > 0 ? 100 - pS - pB : 0
+  const share = houseSupply(props)
+  if (!share) return []
   const t = m.value.flow
   return [
-    { key: 'solar', label: t.solar, icon: 'sun', pct: pS, color: 'var(--sun)' },
-    { key: 'battery', label: t.batteries, icon: 'battery', pct: pB, color: 'var(--dear)' },
-    { key: 'grid', label: t.grid, icon: 'grid', pct: pG, color: 'var(--import)' },
+    { key: 'solar', label: t.solar, icon: 'sun', pct: share.solar, color: 'var(--sun)' },
+    { key: 'battery', label: t.batteries, icon: 'battery', pct: share.battery, color: 'var(--dear)' },
+    { key: 'grid', label: t.grid, icon: 'grid', pct: share.grid, color: 'var(--import)' },
   ].filter((s) => s.pct > 0)
 })
 

@@ -532,7 +532,7 @@ const sceneCar = computed(() => {
 // The scene draws the charging car on its own, so the house there shows what's left without it
 const sceneHouseW = computed(() => {
   const car = sceneCar.value
-  if (houseW.value == null || !car?.charging || !car.powerW) return houseW.value
+  if (houseW.value == null || houseW.value < 0 || !car?.charging || !car.powerW) return houseW.value
   return Math.max(0, houseW.value - car.powerW)
 })
 const state = computed(() => (totalPower.value > 5 ? 'charging' : totalPower.value < -5 ? 'discharging' : 'idle'))
